@@ -721,20 +721,27 @@ def _normalize_interfaces(config: Config) -> None:
 # env vars that override a single config value after config.yaml is merged
 # in. Mostly for the Docker image, where config.yaml is mounted read-only
 # but the container still needs the dashboard on 0.0.0.0 and the db/log
-# inside the bind-mounted data/ and logs/ folders (see Dockerfile).
+# inside the bind-mounted data/ and logs/ folders (see Dockerfile). The
+# webhook URLs are secrets, so they can live in the environment (or an env
+# file) instead of config.yaml.
 _ENV_OVERRIDES = {
     "NETSENTRY_WEB_HOST": ("web", "host"),
     "NETSENTRY_DATABASE_PATH": ("database", "path"),
     "NETSENTRY_LOG_FILE": ("logging", "file"),
+    "NETSENTRY_SLACK_WEBHOOK_URL": ("notifications", "slack", "webhook_url"),
+    "NETSENTRY_TEAMS_WEBHOOK_URL": ("notifications", "teams", "webhook_url"),
 }
 
 
 def _apply_env_overrides(config: Config) -> None:
     """Applies any _ENV_OVERRIDES that are set (and not empty)."""
-    for env_var, (section, key) in _ENV_OVERRIDES.items():
+    for env_var, path in _ENV_OVERRIDES.items():
         value = os.environ.get(env_var)
         if value:
-            setattr(getattr(config, section), key, value)
+            target: Any = config
+            for section in path[:-1]:
+                target = getattr(target, section)
+            setattr(target, path[-1], value.strip())
 
 
 SIEM_FORMATS = ("rfc5424", "cef", "json")
