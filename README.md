@@ -156,7 +156,16 @@ netsentry/
 │   ├── detectors.py              # Detector interface + all twelve detectors
 │   ├── tls_parser.py             # Minimal TLS handshake parsing (JA3 + certs)
 │   ├── ml_features.py            # Per-source-IP traffic feature extraction
-│   ├── notifications.py          # Discord / Telegram / email alert dispatch
+│   ├── notifications.py          # Discord / Telegram / email / Slack / Teams alert dispatch
+│   ├── webhooks/                 # Slack + Teams channels (see "Slack and Microsoft Teams Notifications")
+│   │   ├── urls.py               # Webhook URL checks (https, hosts, SSRF) + masking
+│   │   ├── sanitize.py           # Mention/link/markup neutralization for chat text
+│   │   ├── style.py              # Severity colors and emoji
+│   │   ├── alert.py              # The alert a chat message is built from
+│   │   ├── http.py               # POST with timeouts and bounded Retry-After retries
+│   │   ├── channel.py            # Shared channel logic: checks, background delivery, failures
+│   │   ├── slack.py              # Slack Block Kit message + channel
+│   │   └── teams.py              # Teams Adaptive Card message + channel
 │   ├── pcap_export.py            # Auto .pcap export of critical-event traffic
 │   ├── threat_intel.py           # AbuseIPDB / VirusTotal source IP lookups
 │   ├── geoip.py                  # Offline GeoIP (country/city/ASN) lookups
@@ -256,7 +265,19 @@ netsentry/
     ├── test_siem_dispatcher.py
     ├── test_siem_engine.py
     ├── test_siem_cli.py
-    └── test_siem_web.py
+    ├── test_siem_web.py
+    ├── test_chat_config.py
+    ├── test_webhook_urls.py
+    ├── test_webhook_masking.py
+    ├── test_webhook_sanitize.py
+    ├── test_webhook_style.py
+    ├── test_webhook_http.py
+    ├── test_webhook_slack_builder.py
+    ├── test_webhook_slack_sender.py
+    ├── test_webhook_teams_builder.py
+    ├── test_webhook_teams_sender.py
+    ├── test_webhook_dispatcher.py
+    └── test_notify_cli.py
 ```
 
 ---
@@ -617,6 +638,7 @@ python main.py --help
 --list-blocks           List the active blocks
 --audit-log             Show the block management audit log (with --limit N, default 50)
 --siem-test             Send a synthetic test event to every SIEM destination and exit (no capture)
+--notify-test           Send a test notification to every enabled channel and exit (no capture)
 ```
 
 ### Dashboard preview
@@ -905,7 +927,11 @@ three channels are independently configurable under `notifications` in
 in the shipped `config.yaml`. Each channel fails independently (a bad
 webhook, wrong token, or unreachable SMTP server just logs a warning) and is
 throttled by `notifications.cooldown` (seconds) per source IP + event type
-so a sustained attack doesn't spam you once per packet.
+so a sustained attack doesn't spam you once per packet. Slack and Microsoft
+Teams work the same way, see
+[Slack and Microsoft Teams Notifications](#slack-and-microsoft-teams-notifications),
+and `python main.py --notify-test` sends a test message to every enabled
+channel.
 
 **Discord** — create a webhook from the target channel's *Settings →
 Integrations → Webhooks*, copy its URL into `notifications.discord.webhook_url`,
@@ -2931,7 +2957,9 @@ points, no real training run) rather than depending on
 The SIEM forwarding tests (`tests/test_siem_*.py`) talk to collectors
 listening on 127.0.0.1 and to a throwaway CA generated for the run, with
 a fake clock instead of real backoff delays, so nothing leaves the
-machine.
+machine. The Slack and Teams tests (`tests/test_webhook_*.py`,
+`tests/test_notify_cli.py`) fake every HTTP request and every wait, so
+they never contact Slack, Teams or any other host.
 
 ---
 
