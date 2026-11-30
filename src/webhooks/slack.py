@@ -19,8 +19,10 @@ import re
 from typing import Any, Dict, List, Optional
 
 from src.webhooks.alert import Alert, dashboard_link, format_time
+from src.webhooks.channel import WebhookChannel, logger
 from src.webhooks.sanitize import slack_text
 from src.webhooks.style import severity_style
+from src.webhooks.urls import SLACK_HOSTS
 
 MAX_BLOCKS = 50
 MAX_HEADER = 150
@@ -130,3 +132,37 @@ def build_slack_message(
     if icon_emoji and re.fullmatch(r":[a-z0-9_+-]{1,60}:", icon_emoji):
         message["icon_emoji"] = icon_emoji
     return message
+
+
+class SlackChannel(WebhookChannel):
+    """Slack incoming webhook alerts (config.yaml notifications.slack).
+    Every 4xx answer except 429 -- invalid_token, no_service,
+    channel_not_found, channel_is_archived, ... -- is a configuration
+    error."""
+
+    name = "slack"
+    label = "Slack"
+    allowed_hosts = SLACK_HOSTS
+
+    mention: Optional[str] = None
+
+    def _check_settings(self) -> None:
+        try:
+            self.mention = slack_mention(self.settings.mention)
+        except ValueError as exc:
+            logger.warning("notifications.slack.mention is ignored: %s", exc)
+            self.mention = None
+
+    def build(self, alert: Alert) -> Dict[str, Any]:
+        settings = self.settings
+        return build_slack_message(
+            alert,
+            include_details=bool(settings.include_details),
+            mention=self.mention,
+            dashboard_url=settings.dashboard_url,
+            username=settings.username,
+            icon_emoji=settings.icon_emoji,
+        )
+
+    def is_config_error(self, status: int) -> bool:
+        return 400 <= status < 500 and status != 429
