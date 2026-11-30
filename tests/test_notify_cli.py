@@ -29,17 +29,19 @@ class FakeResponse:
 
 
 @pytest.fixture(autouse=True)
-def no_capture(monkeypatch: pytest.MonkeyPatch) -> Iterator[MagicMock]:
+def fake_sleep(monkeypatch: pytest.MonkeyPatch) -> Iterator[MagicMock]:
+    """Fails loudly if anything starts capture, opens the database or
+    builds detectors. Webhook retries wait on this fake sleep (channels
+    look time.sleep up when they're created), never for real."""
     monkeypatch.delenv("NETSENTRY_SLACK_WEBHOOK_URL", raising=False)
     monkeypatch.delenv("NETSENTRY_TEAMS_WEBHOOK_URL", raising=False)
     with patch("main.NetworkSniffer") as sniffer, patch("main.build_detectors") as detectors, \
             patch("main.Database") as database, patch("main.setup_logging"), \
-            patch("src.webhooks.http.time.sleep") as sleep:
-        yield sniffer
+            patch("src.webhooks.channel.time.sleep") as sleep:
+        yield sleep
         sniffer.assert_not_called()
         detectors.assert_not_called()
         database.assert_not_called()
-        sleep.assert_not_called()  # retries in these tests never wait for real
 
 
 def _config(tmp_path: Path, notifications: Dict[str, Any]) -> Path:
@@ -114,11 +116,13 @@ def test_failures_are_reported_without_the_url(
         assert secret not in output
 
 
-def test_server_errors_show_the_status_class(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_server_errors_show_the_status_class(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], fake_sleep: MagicMock
+) -> None:
     config = _config(tmp_path, {"teams": {"enabled": True, "webhook_url": TEAMS_URL}})
-    with patch("src.webhooks.channel.time.sleep"):
-        code, output = _run(config, lambda url, **kw: FakeResponse(500, headers={"Retry-After": "0"}), capsys)
+    code, output = _run(config, lambda url, **kw: FakeResponse(500, headers={"Retry-After": "4"}), capsys)
     assert code == 1
+    assert [call.args[0] for call in fake_sleep.call_args_list] == [4.0, 4.0]
     assert _lines(output) == [
         "[FAILED] Teams (prod-1.westus.logic.azure.com/...voke): failed (HTTP 5xx): HTTP 500 after 2 retries"
     ]
@@ -130,9 +134,7 @@ def test_invalid_url_is_reported_and_nothing_is_sent(tmp_path: Path, capsys: pyt
     code, output = _run(config, post, capsys)
     assert code == 1
     assert _lines(output) == [
-        "[FAILED] Slack (hooks.slack.com/...T/x): not sent: invalid webhook URL: the webhook URL must use https"
-        if False else
-        f"[FAILED] Slack ({'hooks.slack.com/...ET/x'}): not sent: invalid webhook URL: the webhook URL must use https"
+        "[FAILED] Slack (hooks.slack.com/...ET/x): not sent: invalid webhook URL: the webhook URL must use https"
     ]
     post.assert_not_called()
     assert "T0SECRET" not in output
