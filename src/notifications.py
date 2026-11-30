@@ -21,8 +21,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.config import Config
 from src.database import Event
-from src.webhooks.alert import Alert, event_title
+from src.webhooks.alert import TEST_DETAILS, Alert, event_title, test_alert
 from src.webhooks.channel import WebhookChannel
+from src.webhooks.http import describe_result
 from src.webhooks.slack import SlackChannel
 from src.webhooks.teams import TeamsChannel
 
@@ -210,6 +211,28 @@ class NotificationDispatcher:
         except Exception:  # noqa: BLE001 - enrichment is optional
             return None
         return (format_summary(result) or None) if result is not None else None
+
+    def send_test(self) -> List[Tuple[str, bool, str]]:
+        """--notify-test: sends one clearly labeled test message to every
+        enabled channel straight away -- no critical-event check, no
+        cooldown -- and returns (channel, delivered, result) for each.
+        Results never contain a webhook URL or token."""
+        results: List[Tuple[str, bool, str]] = []
+        event = Event(event_type="NOTIFY_TEST", source_ip="n/a", details=TEST_DETAILS)
+        notifications = self.config.notifications
+        for label, enabled, send in (
+            ("Discord", notifications.discord.enabled, self._send_discord),
+            ("Telegram", notifications.telegram.enabled, self._send_telegram),
+            ("Email", notifications.email.enabled, self._send_email),
+        ):
+            if enabled:
+                failure = send(event)
+                results.append((label, failure is None, "sent" if failure is None else f"failed: {failure}"))
+        alert = test_alert(self.sensor)
+        for channel in self.webhook_channels:
+            result = channel.send_test(alert)
+            results.append((f"{channel.label} ({channel.masked_url})", result.ok, describe_result(result)))
+        return results
 
     def close(self, timeout: float = 2.0) -> None:
         """Sends what the Slack/Teams channels still have queued for about

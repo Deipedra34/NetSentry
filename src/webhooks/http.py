@@ -143,3 +143,16 @@ def post_json(
         if is_config_error(status):
             return PostResult(CONFIG_ERROR, status, _detail(response))
         return PostResult(HTTP_ERROR, status, _detail(response))
+
+
+def describe_result(result: PostResult) -> str:
+    """One line for --notify-test: "sent (HTTP 2xx)", "rejected (HTTP 4xx):
+    HTTP 404 (no_service)", "failed: timed out", ... Never the URL."""
+    if result.ok:
+        return f"sent (HTTP {status_class(result.status or 200)})"
+    if result.outcome == SKIPPED:
+        return f"not sent: {result.detail}"
+    if result.status is not None:
+        verb = "rejected" if result.outcome == CONFIG_ERROR else "failed"
+        return f"{verb} (HTTP {status_class(result.status)}): {result.detail}"
+    return f"failed: {result.detail}"

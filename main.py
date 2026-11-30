@@ -128,6 +128,14 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Print the NetSentry version and exit.",
     )
     parser.add_argument(
+        "--notify-test",
+        action="store_true",
+        help=(
+            "Send one test notification to every enabled notification channel (Discord, "
+            "Telegram, email, Slack, Teams), print the result for each, and exit (no capture)."
+        ),
+    )
+    parser.add_argument(
         "--siem-test",
         action="store_true",
         help=(
@@ -407,6 +415,22 @@ def run_report(args: argparse.Namespace, config: Config, database: Database) -> 
     return 0
 
 
+def run_notify_test(config: Config) -> int:
+    """--notify-test: sends "NetSentry test notification, no action needed"
+    to every enabled channel and prints how each one went, without ever
+    printing a webhook URL or token. 0 if every channel took it, 1
+    otherwise."""
+    dispatcher = NotificationDispatcher(config, background=False)
+    results = dispatcher.send_test()
+    if not results:
+        print("No notification channels are enabled (notifications in config.yaml).")
+        return 1
+    print(f"Sending a test notification (no action needed) to {len(results)} channel(s):")
+    for channel, delivered, outcome in results:
+        print(f"  [{'OK' if delivered else 'FAILED'}] {channel}: {outcome}")
+    return 0 if all(delivered for _, delivered, _ in results) else 1
+
+
 def run_siem_test(config: Config) -> int:
     """--siem-test: sends the synthetic siem_test event to every configured
     destination in its own format and prints how each one went. 0 if every
@@ -576,6 +600,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.siem_test:
         return run_siem_test(config)
+
+    if args.notify_test:
+        return run_notify_test(config)
 
     logger.info("NetSentry starting up")
 
