@@ -133,3 +133,27 @@ def build_teams_message(
     if _size(message) > max_bytes:
         message = _card(alert, None, _SHRUNK_FACT, mention_name[:_SHRUNK_FACT], link)
     return message
+
+
+class TeamsChannel(WebhookChannel):
+    """Microsoft Teams Workflows webhook alerts (config.yaml
+    notifications.teams). 400, 401, 403 and 404 -- a malformed card, an
+    expired or revoked workflow, a deleted flow -- are configuration
+    errors; 429 and 5xx are retried like Slack's."""
+
+    name = "teams"
+    label = "Teams"
+    allowed_hosts = TEAMS_HOSTS
+    CONFIG_ERROR_STATUSES = frozenset({400, 401, 403, 404})
+
+    def build(self, alert: Alert) -> Dict[str, Any]:
+        settings = self.settings
+        return build_teams_message(
+            alert,
+            include_details=bool(settings.include_details),
+            mention_name=settings.mention,
+            dashboard_url=settings.dashboard_url,
+        )
+
+    def is_config_error(self, status: int) -> bool:
+        return status in self.CONFIG_ERROR_STATUSES
