@@ -155,3 +155,22 @@ def validate_webhook_url(
                     "or reserved address"
                 )
     return WebhookURL(url, host, custom_host=True)
+
+
+def mask_url(url: Any) -> str:
+    """A webhook URL as it may be logged or shown: the host and the last 4
+    characters of the path, e.g. "hooks.slack.com/...wXyZ". The rest of a
+    webhook URL is the secret that lets anyone post to the channel, so it's
+    never printed, and nor are credentials, the port or the query string."""
+    if not isinstance(url, str) or not url.strip():
+        return "(no URL)"
+    try:
+        parts = urlsplit(url.strip())
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return "(invalid URL)"
+    if not host:
+        return "(invalid URL)"
+    path = parts.path.rstrip("/")
+    tail = path[-4:] if len(path) > 8 else ""
+    return f"{host}/...{tail}" if tail else f"{host}/..."
