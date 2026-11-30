@@ -29,6 +29,18 @@ services:
       # default interface. Set it in a .env file next to this one, or inline:
       #   NETSENTRY_INTERFACES="eth0 wlan0" docker compose up -d
       NETSENTRY_INTERFACES: "${NETSENTRY_INTERFACES:-}"
+      # Slack / Microsoft Teams webhook URLs are secrets: keep them out of
+      # config.yaml by putting them in a .env file next to this one (it's
+      # git- and docker-ignored), e.g.
+      #   NETSENTRY_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/T.../B.../...
+      #   NETSENTRY_TEAMS_WEBHOOK_URL=https://prod-00.westus.logic.azure.com:443/workflows/...
+      # or by exporting them in the shell before `docker compose up -d`.
+      # They win over webhook_url in config.yaml; empty means "use config.yaml".
+      # Then enable the channel in config.yaml and check it with:
+      #   docker compose exec netsentry python main.py --notify-test
+      # See README.md "Slack and Microsoft Teams Notifications".
+      NETSENTRY_SLACK_WEBHOOK_URL: "${NETSENTRY_SLACK_WEBHOOK_URL:-}"
+      NETSENTRY_TEAMS_WEBHOOK_URL: "${NETSENTRY_TEAMS_WEBHOOK_URL:-}"
 
     # ##########################################################################
     # WARNING: auto-block is forced into DRY-RUN mode below
