@@ -363,6 +363,24 @@ notifications:
     dashboard_url: "" # adds an "Open dashboard" action when set
     allow_custom_host: false # allow a webhook host other than the Microsoft ones
 
+  # Example: Slack for every critical event, pinging @here on critical
+  # severity, and Teams for high and critical only. The webhook URLs aren't
+  # in this file: they come from the environment (or a .env file next to
+  # docker-compose.yml), which wins over webhook_url:
+  #   export NETSENTRY_SLACK_WEBHOOK_URL="https://hooks.slack.com/services/T.../B.../..."
+  #   export NETSENTRY_TEAMS_WEBHOOK_URL="https://prod-00.westus.logic.azure.com:443/workflows/..."
+  # Check both with: python main.py --notify-test
+  # slack:
+  #   enabled: true
+  #   min_severity: low
+  #   mention: here # only on critical-severity events (SYN floods)
+  #   dashboard_url: "https://netsentry.example.com:5000/"
+  # teams:
+  #   enabled: true
+  #   min_severity: high
+  #   mention: "SecOps on-call" # shown as text, not a real @mention
+  #   dashboard_url: "https://netsentry.example.com:5000/"
+
 # PCAP export: automatically save a short window of raw traffic to .pcap
 # files whenever a critical event fires (SYN flood, ARP spoofing, traffic
 # anomalies, port scans), so it's there for later analysis (e.g. in
