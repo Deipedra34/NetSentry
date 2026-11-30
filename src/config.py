@@ -358,6 +358,51 @@ class EmailConfig:
 
 
 @dataclass
+class SlackConfig:
+    """Slack incoming webhook settings for critical event alerts -- see
+    src/webhooks/slack.py. The webhook URL is a secret: the
+    NETSENTRY_SLACK_WEBHOOK_URL environment variable wins over
+    webhook_url."""
+
+    enabled: bool = False
+    webhook_url: str = ""
+    # only critical events at or above this level are sent -- see
+    # EVENT_SEVERITY / SEVERITY_LEVELS in src/notifications.py. "low" sends
+    # every critical event, like the other channels
+    min_severity: str = "low"
+    include_details: bool = True
+    # "here", "channel" or a user group ID, added to critical-severity
+    # events only. The operator's choice, never taken from event data
+    mention: str = ""
+    # ignored by webhooks that don't allow overriding them
+    username: str = "NetSentry"
+    icon_emoji: str = ":shield:"
+    # adds an "Open dashboard" button when set
+    dashboard_url: str = ""
+    # allow a webhook host other than hooks.slack.com / hooks.slack-gov.com
+    allow_custom_host: bool = False
+
+
+@dataclass
+class TeamsConfig:
+    """Microsoft Teams (Workflows webhook) settings for critical event
+    alerts -- see src/webhooks/teams.py. The NETSENTRY_TEAMS_WEBHOOK_URL
+    environment variable wins over webhook_url."""
+
+    enabled: bool = False
+    webhook_url: str = ""
+    min_severity: str = "low"
+    include_details: bool = True
+    # a display name shown as text on critical-severity events; never a
+    # real @mention, and never taken from event data
+    mention: str = ""
+    # adds an "Open dashboard" action when set
+    dashboard_url: str = ""
+    # allow a webhook host other than the Microsoft Workflows ones
+    allow_custom_host: bool = False
+
+
+@dataclass
 class NotificationsConfig:
     """Multi-channel alerting for critical events. Each channel defaults to
     disabled -- opting in means setting enabled: true plus that channel's
@@ -369,6 +414,8 @@ class NotificationsConfig:
     discord: DiscordConfig = field(default_factory=DiscordConfig)
     telegram: TelegramConfig = field(default_factory=TelegramConfig)
     email: EmailConfig = field(default_factory=EmailConfig)
+    slack: SlackConfig = field(default_factory=SlackConfig)
+    teams: TeamsConfig = field(default_factory=TeamsConfig)
 
 
 @dataclass
