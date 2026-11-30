@@ -339,6 +339,30 @@ notifications:
     # to_addr: "you@example.com"
     # use_tls: true
 
+  # Slack and Microsoft Teams: incoming webhooks, see README.md "Slack and
+  # Microsoft Teams Notifications". The webhook URL is a secret: prefer the
+  # NETSENTRY_SLACK_WEBHOOK_URL / NETSENTRY_TEAMS_WEBHOOK_URL environment
+  # variables, which win over webhook_url here.
+  slack:
+    enabled: false
+    webhook_url: "" # https://hooks.slack.com/services/..., or use NETSENTRY_SLACK_WEBHOOK_URL
+    min_severity: low # low | medium | high | critical, among the critical event types above
+    include_details: true # include the event's details text
+    mention: "" # here | channel | a user group ID (S0123ABCD); only for critical-severity events
+    username: "NetSentry" # ignored by webhooks that don't allow overriding it
+    icon_emoji: ":shield:" # ignored by webhooks that don't allow overriding it
+    dashboard_url: "" # adds an "Open dashboard" button when set
+    allow_custom_host: false # allow a webhook host other than hooks.slack.com (e.g. Mattermost)
+
+  teams:
+    enabled: false
+    webhook_url: "" # a Teams Workflows webhook URL, or use NETSENTRY_TEAMS_WEBHOOK_URL
+    min_severity: low
+    include_details: true
+    mention: "" # a display name shown as text on critical-severity events (no real @mention)
+    dashboard_url: "" # adds an "Open dashboard" action when set
+    allow_custom_host: false # allow a webhook host other than the Microsoft ones
+
 # PCAP export: automatically save a short window of raw traffic to .pcap
 # files whenever a critical event fires (SYN flood, ARP spoofing, traffic
 # anomalies, port scans), so it's there for later analysis (e.g. in
