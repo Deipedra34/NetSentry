@@ -950,6 +950,233 @@ notifications:
 
 ---
 
+## Slack and Microsoft Teams Notifications
+
+Besides Discord, Telegram and email, NetSentry can post critical alerts
+to **Slack** (an incoming webhook, as a Block Kit message) and **Microsoft
+Teams** (a Teams Workflows webhook, as an Adaptive Card). They work like
+the other channels: the same critical event types, the same
+`notifications.cooldown` per source IP and event type, each channel failing
+on its own. On top of that each one has its own `min_severity`. Both are
+**opt-in and disabled by default**.
+
+### Creating the webhook
+
+**Slack**
+
+1. Go to <https://api.slack.com/apps>, choose **Create New App -> From
+   scratch**, and pick your workspace. You can also use an existing app.
+2. Under **Incoming Webhooks**, switch them on, click **Add New Webhook to
+   Workspace**, and pick the channel the alerts should go to.
+3. Copy the webhook URL (`https://hooks.slack.com/services/...`).
+
+**Microsoft Teams**
+
+1. In Teams, open the channel's **...** menu -> **Workflows** and pick the
+   template **Post to a channel when a webhook request is received**. Or, in
+   Power Automate, create a flow with the trigger **When a Teams webhook
+   request is received** and the action **Post card in a chat or channel**
+   (post as the Flow bot, with the card set to the trigger's attachment
+   content).
+2. Choose the team and channel, then save.
+3. Copy the URL the trigger shows (`https://...logic.azure.com/workflows/...`
+   or `https://...powerplatform.com/...`).
+
+NetSentry sends the **Workflows** format, a message holding an Adaptive
+Card. It does **not** use the legacy Office 365 connector ("Incoming
+Webhook" connector, MessageCard format), because Microsoft is retiring
+those connectors. If you still have a connector URL
+(`https://<tenant>.webhook.office.com/webhookb2/...`), replace it with a
+workflow.
+
+### Configuration
+
+```yaml
+notifications:
+  cooldown: 300          # shared with the other channels
+
+  slack:
+    enabled: true
+    webhook_url: ""      # better: NETSENTRY_SLACK_WEBHOOK_URL, see below
+    min_severity: low    # low | medium | high | critical
+    include_details: true
+    mention: here        # here | channel | a user group ID; critical severity only
+    username: "NetSentry"
+    icon_emoji: ":shield:"
+    dashboard_url: "https://netsentry.example.com:5000/"
+    allow_custom_host: false
+
+  teams:
+    enabled: true
+    webhook_url: ""      # better: NETSENTRY_TEAMS_WEBHOOK_URL
+    min_severity: high
+    include_details: true
+    mention: "SecOps on-call"
+    dashboard_url: "https://netsentry.example.com:5000/"
+    allow_custom_host: false
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Turn the channel on. |
+| `webhook_url` | `""` | The webhook URL. The environment variable below wins over it. |
+| `min_severity` | `low` | Only critical events at or above this level are sent (see [the severity mapping](#severity-mapping)). `low` sends every critical event, like the other channels. |
+| `include_details` | `true` | Include the event's details text. |
+| `mention` | `""` | **Slack:** `here`, `channel`, or a user group ID (`S0123ABCD`), added to critical-severity events only (SYN floods). **Teams:** a display name, shown as "Attention: name" on critical-severity events. It's plain text, not a real @mention, so it doesn't notify anyone by itself. |
+| `username`, `icon_emoji` | `NetSentry`, `:shield:` | Slack only. Webhooks of current Slack apps ignore them; legacy webhooks honor them. |
+| `dashboard_url` | `""` | When set, the message gets an **Open dashboard** button (Slack) or action (Teams). Must be an `http(s)` link. |
+| `allow_custom_host` | `false` | Allow a webhook host other than the product's own (see Security). |
+
+Mentions are entirely **your** choice in `config.yaml`. They're never taken
+from event data, and a test notification never mentions anyone. A
+`mention` that isn't one of the allowed forms is ignored with a warning,
+so a typo can't turn into a broadcast.
+
+**Keeping the URL out of `config.yaml`.** Anyone holding a webhook URL can
+post to the channel, so treat it as a password. Set it in the environment
+instead, where it wins over `webhook_url`:
+
+```bash
+export NETSENTRY_SLACK_WEBHOOK_URL="https://hooks.slack.com/services/T.../B.../..."
+export NETSENTRY_TEAMS_WEBHOOK_URL="https://prod-00.westus.logic.azure.com:443/workflows/..."
+```
+
+With Docker, put the same two lines in a `.env` file next to
+`docker-compose.yml`, which already passes them to the container. `.env`
+is git- and docker-ignored.
+
+### What the messages look like
+
+**Slack:** a message colored by severity. The notification text reads
+`:red_circle: Critical: SYN flood from 45.33.12.9` (with `@here` in front if
+you set `mention: here`). Below it come a header with the event name, the
+fields **Source IP**, **Severity**, **Time** (UTC), **Event**, and, when
+known, **Country** (from [GeoIP](#geoip-enrichment)) and **Threat intel**
+(the cached [AbuseIPDB/VirusTotal](#threat-intelligence-lookups) result).
+Then the details, the **Open dashboard** button, and a footer like
+"NetSentry on sensor-1". Link previews are off.
+
+**Teams:** an Adaptive Card with the event name as its title in the
+severity's color, a fact list with the same fields, the details, the same
+footer, and an **Open dashboard** action.
+
+Both stay within the platforms' limits: Slack's 50 blocks and 3000
+characters per text (2000 per field, 150 in the header), and about 28 KB
+for a Teams message. Long text is cut and ends in `...[truncated]`; for
+Teams, the details are cut first.
+
+| Severity | Slack color bar | Teams title color | Emoji |
+|---|---|---|---|
+| `low` | blue `#5B8DEF` | Accent | :large_blue_circle: |
+| `medium` | yellow `#F0A93C` | Warning | :large_yellow_circle: |
+| `high` | orange `#E8630A` | Attention | :large_orange_circle: |
+| `critical` | red `#D93025` | Attention | :red_circle: |
+
+### Delivery, cooldown and failures
+
+- **Which events.** Only the critical event types listed under
+  [Notifications](#notifications), and only those at or above the
+  channel's `min_severity`.
+- **Cooldown.** The same `notifications.cooldown` as the other channels,
+  per channel, source IP and event type, so a sustained attack sends one
+  message, not one per packet.
+- **Never blocks capture.** Each channel has its own background thread and
+  a queue of up to 100 messages (the oldest are dropped if a webhook falls
+  that far behind), the same mechanism [SIEM forwarding](#siem-and-syslog-forwarding)
+  uses. A slow or unreachable webhook never holds up packet processing or
+  another channel. On shutdown, what's queued gets about two seconds to go
+  out.
+- **Timeouts and retries.** Connecting times out after 5 seconds and
+  waiting for the answer after 10. HTTP 429 (rate limited) and 5xx answers
+  are retried at most twice, waiting what `Retry-After` asks for (capped at
+  30 seconds) or 1 and 2 seconds. Timeouts and connection errors aren't
+  retried.
+- **Configuration errors are logged once.** For Slack every other 4xx
+  answer (`invalid_token`, `no_service`, `channel_not_found`,
+  `channel_is_archived`, ...), and for Teams 400, 401, 403 and 404, mean the
+  webhook is wrong, revoked or gone. NetSentry logs that once and stops
+  sending to that channel until it restarts, instead of hammering the
+  service. Other failures are logged as a warning at most once a minute.
+  Nothing a channel does can crash the engine.
+
+### Testing: `--notify-test`
+
+```bash
+python main.py --notify-test
+docker compose exec netsentry python main.py --notify-test   # with Docker
+```
+
+This sends one message, **"NetSentry test notification, no action
+needed"**, to every enabled channel (Discord, Telegram and email included),
+prints the result for each, and exits without starting packet capture:
+
+```
+Sending a test notification (no action needed) to 3 channel(s):
+  [OK] Discord: sent
+  [OK] Slack (hooks.slack.com/...k3Xa): sent (HTTP 2xx)
+  [FAILED] Teams (prod-00.westus.logic.azure.com/...voke): rejected (HTTP 4xx): HTTP 404
+```
+
+Other possible results are `not sent: invalid webhook URL: ...`,
+`failed: timed out`, `failed: could not connect`, and
+`failed (HTTP 5xx): HTTP 503 after 2 retries`. The exit code is 0 only if
+every channel took the message. The test skips the cooldown and the
+critical-event check, and never mentions anyone.
+
+### Security
+
+- **Untrusted text can't ping or phish.** Event fields contain text an
+  attacker controls: DNS names, certificate fields, hostnames. In Slack
+  messages `&`, `<` and `>` are escaped, which turns every
+  `<!channel>`, `<!here>`, `<!everyone>`, `<@U123>`, `<#C123>` or
+  `<https://...|label>` into plain text. Text objects are also marked
+  `verbatim`, so Slack doesn't auto-link anything. In Teams cards angle
+  brackets (so `<at>` mention tags and HTML), HTML entities and markdown
+  link syntax are neutralized, and no `msteams.entities` mention is ever
+  built. In both, `@channel`/`@here`/`@everyone` get a zero-width space,
+  control characters are made visible (`\n`), every field has a length
+  limit, and URLs and domain names are **defanged** (`hxxps[:]//evil[.]example`)
+  so chat clients don't make them clickable.
+- **Webhook URLs are checked at startup.** A URL must use `https`, have a
+  host name, carry no credentials (`user:pass@`), and must not point to
+  localhost, a private, link-local, carrier-grade NAT, multicast, reserved
+  or cloud metadata address, including shorthand forms like `2130706433`.
+  By default the host must be `hooks.slack.com` or `hooks.slack-gov.com`
+  for Slack, and a `*.logic.azure.com`, `*.webhook.office.com`,
+  `*.powerplatform.com` or other `*.azure.com` Workflows host for Teams.
+  `allow_custom_host: true` accepts another host, for Mattermost's
+  Slack-compatible webhooks or a proxy. It's logged as a warning at every
+  startup, and the host name must then resolve only to public addresses.
+  An invalid URL disables that channel with a clear error; the others keep
+  working.
+- **Requests** verify TLS certificates and never follow redirects. A
+  redirect counts as a configuration error.
+- **The URL is never shown.** Logs, `--notify-test` and every error show
+  only the host and the last 4 characters of the path
+  (`hooks.slack.com/...k3Xa`). The query string of a Teams URL, which holds
+  its signature, is never shown at all.
+
+### What it does not do
+
+- **No delivery confirmation.** A 2xx answer means Slack or Teams accepted
+  the message, not that anyone saw it. Webhooks can't confirm delivery to a
+  specific user, and a Teams `mention` is only text.
+- **Links only.** The **Open dashboard** button just opens the dashboard.
+  There are no interactive buttons that act on an event (block an IP,
+  acknowledge an alert) from the chat.
+- **Platform limits apply.** Slack allows about one message per second per
+  webhook, and Teams Workflows have their own throttling and size limits.
+  Bursts beyond what the retries absorb are logged and dropped, and the
+  cooldown keeps bursts rare.
+- **In-memory queue.** Messages still queued when NetSentry crashes or is
+  killed are lost.
+- **Custom hosts are checked once.** For `allow_custom_host`, the host
+  name's addresses are checked at startup, not again before each request.
+- **No config reload.** NetSentry has none, so a channel stopped by a
+  configuration error comes back after a restart.
+
+---
+
 ## PCAP Export
 
 NetSentry can automatically save the raw traffic around a critical event
