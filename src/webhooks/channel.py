@@ -79,7 +79,7 @@ class WebhookChannel:
         self,
         settings: Any,
         sensor: Optional[str] = None,
-        post: Callable[..., Any] = requests.post,
+        post: Optional[Callable[..., Any]] = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
         resolver: Optional[Resolver] = None,
@@ -87,7 +87,8 @@ class WebhookChannel:
     ) -> None:
         self.settings = settings
         self.sensor = sensor
-        self.post = post
+        # looked up now rather than when this module was imported
+        self.post = post if post is not None else requests.post
         self.sleep = sleep
         self.clock = clock
         self.enabled = bool(settings.enabled)
