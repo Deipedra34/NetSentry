@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import smtplib
 import time
 import urllib.error
 import urllib.request
 from email.message import EmailMessage
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 from src.config import Config
 from src.database import Event
@@ -80,6 +81,15 @@ EVENT_SEVERITY: Dict[str, str] = {
 }
 
 
+def _reason(exc: BaseException) -> str:
+    """A short failure reason for --notify-test. The exception text of
+    urllib/smtplib errors names the status or SMTP reply, not the URL, but
+    the Telegram bot token is part of its URL, so it's masked anyway."""
+    text = str(exc) or exc.__class__.__name__
+    text = re.sub(r"bot\d+:[A-Za-z0-9_-]+", "bot<token>", text)
+    return text[:200]
+
+
 class NotificationDispatcher:
     """Fans a critical Event out to whichever channels are enabled.
 
@@ -132,7 +142,9 @@ class NotificationDispatcher:
             f"Details: {event.details}"
         )
 
-    def _send_discord(self, event: Event) -> None:
+    def _send_discord(self, event: Event) -> Optional[str]:
+        """Sends one Discord alert. None if it went out, otherwise why not
+        (also logged) -- the same for the Telegram and email sends."""
         webhook_url = self.config.notifications.discord.webhook_url
         payload = {
             "embeds": [
@@ -157,8 +169,10 @@ class NotificationDispatcher:
             urllib.request.urlopen(request, timeout=10)
         except Exception as exc:  # noqa: BLE001 - a bad webhook must not take down the engine
             logger.warning("Discord notification failed: %s", exc)
+            return _reason(exc)
+        return None
 
-    def _send_telegram(self, event: Event) -> None:
+    def _send_telegram(self, event: Event) -> Optional[str]:
         telegram = self.config.notifications.telegram
         url = f"https://api.telegram.org/bot{telegram.bot_token}/sendMessage"
         payload = {"chat_id": telegram.chat_id, "text": f"NetSentry Alert\n\n{self._format_body(event)}"}
@@ -172,8 +186,10 @@ class NotificationDispatcher:
             urllib.request.urlopen(request, timeout=10)
         except Exception as exc:  # noqa: BLE001 - a bad token/chat id must not take down the engine
             logger.warning("Telegram notification failed: %s", exc)
+            return _reason(exc)
+        return None
 
-    def _send_email(self, event: Event) -> None:
+    def _send_email(self, event: Event) -> Optional[str]:
         email_config = self.config.notifications.email
         message = EmailMessage()
         message["Subject"] = f"NetSentry Alert: {event.event_type} from {event.source_ip}"
@@ -189,3 +205,5 @@ class NotificationDispatcher:
                 smtp.send_message(message)
         except Exception as exc:  # noqa: BLE001 - bad creds/unreachable smtp must not take down the engine
             logger.warning("Email notification failed: %s", exc)
+            return _reason(exc)
+        return None
