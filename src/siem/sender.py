@@ -67,7 +67,8 @@ def _iso(timestamp: Optional[float]) -> Optional[str]:
 
 class DestinationSender:
     """Queues normalized records for one destination and delivers them,
-    rendered by render(), through transport.
+    rendered by render(), through transport. label names what it sends
+    for in log lines ("SIEM destination" unless the caller says otherwise).
 
     clock (monotonic) drives the backoff and the drop warning, wall_clock
     the last-error time shown on the dashboard; both are injectable so
@@ -86,8 +87,11 @@ class DestinationSender:
         wall_clock: Callable[[], float] = time.time,
         backoff: Optional[Backoff] = None,
         drop_warning_interval: float = DROP_WARNING_INTERVAL,
+        label: str = "SIEM destination",
     ) -> None:
         self.name = name
+        # how log lines name this sender, e.g. "SIEM destination 'splunk'"
+        self._who = f"{label} {name!r}"
         self.transport = transport
         self.render = render
         self.queue_size = max(int(queue_size), 1)
@@ -138,9 +142,9 @@ class DestinationSender:
             self._changed.notify()
         if warn:
             logger.warning(
-                "SIEM destination %r: queue full (%d events), dropped %d of the oldest "
+                "%s: queue full (%d events), dropped %d of the oldest "
                 "event(s) to make room (%d dropped in total)",
-                self.name,
+                self._who,
                 self.queue_size,
                 dropped_now,
                 self.dropped,
@@ -168,7 +172,7 @@ class DestinationSender:
         try:
             payload = self.render(record)
         except Exception:  # noqa: BLE001 - a broken record must not stop the sender
-            logger.warning("SIEM destination %r: could not format an event; skipped", self.name, exc_info=True)
+            logger.warning("%s: could not format an event; skipped", self._who, exc_info=True)
             self.failed += 1
             return True
 
@@ -193,16 +197,16 @@ class DestinationSender:
         self.sent += 1
         self._head_attempts = 0
         self.backoff.reset()
-        logger.debug("SIEM destination %r: sent %d bytes", self.name, len(payload))
+        logger.debug("%s: sent %d bytes", self._who, len(payload))
         return True
 
     def _on_connected(self) -> None:
         if self.state == STATE_CONNECTED:
             return
         if self._ever_connected:
-            logger.info("SIEM destination %r: connection to %s restored", self.name, self.transport.target)
+            logger.info("%s: connection to %s restored", self._who, self.transport.target)
         else:
-            logger.info("SIEM destination %r: connected to %s", self.name, self.transport.target)
+            logger.info("%s: connected to %s", self._who, self.transport.target)
         self._ever_connected = True
         self.state = STATE_CONNECTED
 
@@ -214,17 +218,17 @@ class DestinationSender:
         delay = self.backoff.next_delay()
         if self.state == STATE_CONNECTED:
             logger.warning(
-                "SIEM destination %r: lost connection to %s (%s); retrying with backoff",
-                self.name, self.transport.target, reason,
+                "%s: lost connection to %s (%s); retrying with backoff",
+                self._who, self.transport.target, reason,
             )
         elif self.state == STATE_CONNECTING:
             logger.warning(
-                "SIEM destination %r: cannot deliver to %s (%s); retrying with backoff, "
+                "%s: cannot deliver to %s (%s); retrying with backoff, "
                 "events are queued meanwhile",
-                self.name, self.transport.target, reason,
+                self._who, self.transport.target, reason,
             )
         else:
-            logger.debug("SIEM destination %r: retry failed (%s), next in %.0fs", self.name, reason, delay)
+            logger.debug("%s: retry failed (%s), next in %.0fs", self._who, reason, delay)
         if self.state != STATE_STOPPED:
             self.state = STATE_RETRYING
 
@@ -236,8 +240,8 @@ class DestinationSender:
                 self.failed += 1
                 self._head_attempts = 0
                 logger.warning(
-                    "SIEM destination %r: gave up on one event after %d failed sends",
-                    self.name, MAX_SEND_ATTEMPTS,
+                    "%s: gave up on one event after %d failed sends",
+                    self._who, MAX_SEND_ATTEMPTS,
                 )
             elif len(self._queue) >= self.queue_size:
                 self.dropped += 1  # the queue filled up meanwhile; it was the oldest
@@ -269,7 +273,7 @@ class DestinationSender:
             try:
                 self.step()
             except Exception:  # noqa: BLE001 - the sender thread must keep running
-                logger.exception("SIEM destination %r: unexpected sender error", self.name)
+                logger.exception("%s: unexpected sender error", self._who)
         self._flush()
 
     def _flush(self) -> None:
@@ -289,7 +293,7 @@ class DestinationSender:
                 self.dropped += len(self._queue)
                 self._queue.clear()
             logger.warning(
-                "SIEM destination %r: %d queued event(s) not delivered at shutdown", self.name, remaining
+                "%s: %d queued event(s) not delivered at shutdown", self._who, remaining
             )
         self.transport.close()
         self.state = STATE_STOPPED
@@ -313,7 +317,7 @@ class DestinationSender:
             return
         self._thread.join(max(timeout, 0.0))
         if self._thread.is_alive():
-            logger.warning("SIEM destination %r: sender still busy at shutdown; abandoned", self.name)
+            logger.warning("%s: sender still busy at shutdown; abandoned", self._who)
 
     def stop(self, flush_timeout: float = DEFAULT_FLUSH_TIMEOUT) -> None:
         """request_stop() and join(), with a second of slack for the last
