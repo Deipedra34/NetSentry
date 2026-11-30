@@ -632,11 +632,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
 
     logger.info("Active detectors: %s", ", ".join(d.name for d in detectors))
-    notifier = NotificationDispatcher(config)
+    geoip = GeoIPLookup(config, database)
+    # Slack/Teams deliver on their own threads; closed (and flushed) below
+    notifier = NotificationDispatcher(config, database=database, geoip=geoip)
     pcap_exporter = PcapExporter(config)
     auto_blocker = AutoBlocker(config, database, whitelist=config.whitelist)
     threat_intel = ThreatIntelLookup(config, database, whitelist=config.whitelist)
-    geoip = GeoIPLookup(config, database)
     report_scheduler = ReportScheduler(config, database)
     # starts one sender thread per destination; closed (and flushed) below
     siem = SiemForwarder(config, geoip=geoip) if config.siem.enabled else None
@@ -691,6 +692,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         if siem is not None:
             siem.close()
+        notifier.close()
         database.close()
 
     return 0

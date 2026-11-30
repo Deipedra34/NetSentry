@@ -12,14 +12,19 @@ import json
 import logging
 import re
 import smtplib
+import socket
 import time
 import urllib.error
 import urllib.request
 from email.message import EmailMessage
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.config import Config
 from src.database import Event
+from src.webhooks.alert import Alert, event_title
+from src.webhooks.channel import WebhookChannel
+from src.webhooks.slack import SlackChannel
+from src.webhooks.teams import TeamsChannel
 
 logger = logging.getLogger("netsentry.notifications")
 
@@ -90,18 +95,52 @@ def _reason(exc: BaseException) -> str:
     return text[:200]
 
 
+def _meets_min_severity(event_type: str, min_severity: str) -> bool:
+    """Same ranking as AutoBlocker's min_severity gate; an unknown
+    min_severity lets every critical event through."""
+    level = EVENT_SEVERITY.get(event_type, SEVERITY_LEVELS[0])
+    minimum = min_severity if min_severity in SEVERITY_LEVELS else SEVERITY_LEVELS[0]
+    return SEVERITY_LEVELS.index(level) >= SEVERITY_LEVELS.index(minimum)
+
+
 class NotificationDispatcher:
     """Fans a critical Event out to whichever channels are enabled.
 
     Each channel keeps its own per-(event_type, source_ip) cooldown so a
     sustained attack doesn't spam Discord/Telegram/email once per packet --
     mirrors the per-IP cooldown pattern the detectors already use.
+
+    Slack and Teams (src/webhooks/) plug in the same way, with their own
+    min_severity on top. Their messages are delivered on each channel's
+    own background thread, so a slow webhook never holds up capture.
+    database and geoip, when given, add the source IP's cached threat
+    intel and country to those messages as separate fields.
     """
 
-    def __init__(self, config: Config) -> None:
+    def __init__(
+        self,
+        config: Config,
+        database: Optional[Any] = None,
+        geoip: Optional[Any] = None,
+        background: bool = True,
+    ) -> None:
         self.config = config
+        self.database = database
+        self.geoip = geoip
         # (channel, event_type, source_ip) -> last sent timestamp
         self._last_sent: Dict[Tuple[str, str, str], float] = {}
+        self.sensor = str(config.siem.hostname or "").strip() or socket.gethostname()
+        notifications = config.notifications
+        self.webhook_channels: List[WebhookChannel] = []
+        for channel_class, settings in ((SlackChannel, notifications.slack), (TeamsChannel, notifications.teams)):
+            if not settings.enabled:
+                continue
+            if str(settings.min_severity).lower() not in SEVERITY_LEVELS:
+                logger.warning(
+                    "notifications.%s.min_severity=%r is not one of %s; sending every critical event",
+                    channel_class.name, settings.min_severity, SEVERITY_LEVELS,
+                )
+            self.webhook_channels.append(channel_class(settings, sensor=self.sensor, background=background))
 
     def notify(self, event: Event) -> None:
         """Sends `event` to every enabled channel, provided it's critical
@@ -118,6 +157,65 @@ class NotificationDispatcher:
             self._send_telegram(event)
         if notifications.email.enabled and self._should_send("email", event):
             self._send_email(event)
+        alert = None
+        for channel in self.webhook_channels:
+            if not channel.usable or not _meets_min_severity(event.event_type, channel.min_severity):
+                continue
+            if not self._should_send(channel.name, event):
+                continue
+            try:
+                alert = alert or self.alert_for(event)
+                channel.notify(alert)
+            except Exception:  # noqa: BLE001 - one bad channel must not affect the others
+                logger.warning("%s notification failed", channel.label, exc_info=True)
+
+    def alert_for(self, event: Event) -> Alert:
+        """The chat message content for event (src/webhooks/alert.py)."""
+        return Alert(
+            event_type=event.event_type,
+            title=event_title(event.event_type),
+            severity=EVENT_SEVERITY.get(event.event_type, SEVERITY_LEVELS[0]),
+            source_ip=event.source_ip if event.source_ip not in ("", "0.0.0.0", "::") else "",
+            timestamp=event.timestamp,
+            details=event.details,
+            country=self._country(event.source_ip),
+            threat_summary=self._threat_summary(event.source_ip),
+            sensor=self.sensor,
+        )
+
+    def _country(self, ip: str) -> Optional[str]:
+        """"Germany (DE)" from GeoIP, when it's enabled and knows the IP."""
+        if self.geoip is None or not ip:
+            return None
+        try:
+            located = self.geoip.locate(ip)
+        except Exception:  # noqa: BLE001 - enrichment is optional
+            return None
+        name, code = located.get("country_name"), located.get("country_iso_code")
+        if name and code:
+            return f"{name} ({code})"
+        return name or code or None
+
+    def _threat_summary(self, ip: str) -> Optional[str]:
+        """The cached AbuseIPDB/VirusTotal summary for ip, if any. Read
+        from the database, where ThreatIntelLookup stored it just before
+        this event's notification -- never parsed out of the details text,
+        which attackers can influence."""
+        if self.database is None or not ip:
+            return None
+        from src.threat_intel import format_summary
+
+        try:
+            result = self.database.get_threat_intel(ip)
+        except Exception:  # noqa: BLE001 - enrichment is optional
+            return None
+        return (format_summary(result) or None) if result is not None else None
+
+    def close(self, timeout: float = 2.0) -> None:
+        """Sends what the Slack/Teams channels still have queued for about
+        timeout seconds, then stops their threads."""
+        for channel in self.webhook_channels:
+            channel.close(timeout)
 
     def _should_send(self, channel: str, event: Event) -> bool:
         """True if `channel` hasn't alerted for this event_type/source_ip
