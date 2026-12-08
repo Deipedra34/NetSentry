@@ -1,0 +1,279 @@
+# Changelog
+
+All notable changes to NetSentry are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and NetSentry uses
+[Semantic Versioning](https://semver.org/). Dates are the release tags'
+dates; the entries are taken from the commit history of each tag.
+
+## [Unreleased]
+
+### Added
+
+- GitHub Actions CI: ruff, mypy, the test suite on Python 3.10 to 3.14
+  on Linux and on 3.10 and 3.14 on Windows and macOS, coverage with a 91%
+  threshold, pip-audit, bandit, a version consistency check, actionlint,
+  the Docker image build with a dashboard smoke test, hadolint, and
+  `docker compose config` validation.
+- CodeQL code scanning.
+- A release workflow for version tags: it checks the tag against the
+  project version, runs the tests, packages source archives, publishes the
+  Docker image to GHCR with semver tags, an SBOM and a build provenance
+  attestation, and attaches the files to the GitHub release (creating a
+  draft if there is none).
+- Weekly grouped Dependabot updates for pip, GitHub Actions and Docker.
+- Development tooling: EditorConfig, ruff, mypy, coverage and bandit
+  settings in `pyproject.toml`, a pre-commit configuration, a Makefile with
+  the same checks CI runs, and `scripts/check_version.py`.
+- Issue forms, a pull request template, CODEOWNERS, a security policy and
+  this changelog.
+
+### Changed
+
+- `requirements-dev.txt` adds pinned versions of ruff, mypy, bandit,
+  pip-audit, pre-commit and type stubs.
+- Lint and type-checking clean-ups across the code base, with no change in
+  behavior.
+
+### Security
+
+- The dashboard's self-signed TLS key and certificate are no longer
+  tracked in git or copied into the Docker image; every install generates
+  its own on first start.
+- Discord webhook URLs must start with `https://`.
+- The JA3 fingerprint's MD5 hash is marked as not used for security.
+
+## [3.2.0] - 2026-11-30
+
+### Added
+
+- Slack (Block Kit, incoming webhook) and Microsoft Teams (Adaptive Card,
+  Teams Workflows webhook) notification channels, each with its own
+  `min_severity`, an optional mention and an optional dashboard link.
+- Webhook URL checks at startup (https only, the expected hosts, no
+  credentials, no internal or metadata addresses, `allow_custom_host`) and
+  URL masking in logs and command output.
+- Neutralization of mentions, links and markup in untrusted event text
+  before it reaches Slack or Teams.
+- Bounded retries honoring `Retry-After` on HTTP 429 and 5xx; webhook
+  configuration errors are logged once.
+- `NETSENTRY_SLACK_WEBHOOK_URL` and `NETSENTRY_TEAMS_WEBHOOK_URL`
+  environment variables, passed through by `docker-compose.yml`.
+- `--notify-test` sends a test message to every enabled channel.
+
+### Changed
+
+- The Discord, Telegram and email channels report whether a send worked.
+
+## [3.1.0] - 2026-11-26
+
+### Added
+
+- SIEM and syslog forwarding of every detected event as RFC 5424 syslog,
+  CEF or JSON (NDJSON, optionally with Elastic Common Schema names), over
+  UDP, TCP with octet counting, TLS (including mutual TLS) or a rotating
+  file for log shippers.
+- A bounded queue and background sender per destination, with backoff.
+- `--siem-test`, a SIEM status panel on the dashboard and
+  `GET /api/siem/status`.
+- A structured GeoIP lookup for forwarded events.
+
+## [3.0.0] - 2026-11-22
+
+### Added
+
+- Blocked IP management: a Blocked IPs dashboard page to block, unblock
+  (also in bulk) and change the duration of blocks, with block history and
+  an audit log.
+- `--block`, `--unblock`, `--list-blocks` and `--audit-log` commands.
+- Rules for addresses that can never be blocked, such as private ranges,
+  this machine, the default gateway and whitelisted IPs.
+- The `block_management` configuration section.
+
+### Changed
+
+- Automatic and manual blocking share the firewall commands; IPv6 targets
+  use ip6tables on Linux, lifted blocks go to the history, and dry-run
+  blocks never touch the firewall.
+- Old audit log and block history entries are pruned at startup.
+
+## [2.9.0] - 2026-11-16
+
+### Added
+
+- Dashboard authentication: user accounts with admin and viewer roles,
+  login sessions with signed cookies, CSRF protection, a login attempt
+  limiter, and a lock until the first admin is created.
+- An admin user management page and the `--create-user`,
+  `--set-password`, `--list-users`, `--set-role`, `--disable-user`,
+  `--enable-user` and `--delete-user` commands.
+- Startup warnings when the dashboard is exposed insecurely.
+
+### Changed
+
+- The desktop app runs its own dashboard with authentication disabled.
+
+## [2.8.0] - 2026-11-12
+
+### Added
+
+- PDF reports, on demand (`--report`, `--from`, `--to`, `--report-output`
+  and the dashboard's Download report button) and scheduled daily or
+  weekly with rotation of old reports.
+
+## [2.7.0] - 2026-11-05
+
+### Added
+
+- GeoIP enrichment of event details.
+
+## [2.6.1] - 2026-11-05
+
+### Changed
+
+- Beaconing command-and-control destinations are looked up with threat
+  intelligence too.
+
+## [2.6.0] - 2026-11-05
+
+### Added
+
+- Data exfiltration detection.
+
+## [2.5.0] - 2026-11-01
+
+### Added
+
+- Beaconing (C2 callback) detection.
+
+## [2.4.1] - 2026-10-27
+
+### Fixed
+
+- Pylance Scapy import resolution and packet type errors.
+
+## [2.4.0] - 2026-10-26
+
+### Added
+
+- DHCP starvation and rogue DHCP server detection.
+
+## [2.3.0] - 2026-10-20
+
+### Added
+
+- ICMP flood and ping sweep detection.
+
+## [2.2.0] - 2026-10-16
+
+### Added
+
+- Brute-force login attempt detection.
+
+## [2.1.0] - 2026-10-08
+
+### Added
+
+- Docker and Docker Compose support.
+
+## [2.0.0] - 2026-10-03
+
+### Added
+
+- Chart.js dashboard charts: a traffic timeline and the attack
+  distribution.
+
+### Fixed
+
+- The `in_memory_db` test fixture's return type annotation.
+
+## [1.9.0] - 2026-09-25
+
+### Added
+
+- AbuseIPDB and VirusTotal threat intelligence lookups.
+
+## [1.8.0] - 2026-09-21
+
+### Added
+
+- ML-based anomaly detection with Isolation Forest or Random Forest.
+
+## [1.7.0] - 2026-09-17
+
+### Added
+
+- Capturing on several interfaces at once.
+
+## [1.6.0] - 2026-09-13
+
+### Added
+
+- TLS/HTTPS anomaly detection with JA3 fingerprinting.
+
+## [1.5.0] - 2026-09-09
+
+### Added
+
+- DNS tunneling detection.
+
+## [1.4.0] - 2026-09-04
+
+### Added
+
+- Automatic IP blocking through firewall rules.
+
+## [1.3.0] - 2026-08-31
+
+### Added
+
+- PCAP export of suspicious traffic.
+- Discord, Telegram and email notifications. (Their commit message says
+  v1.2.0, but they were first tagged in 1.3.0.)
+
+## [1.2.0] - 2026-08-21
+
+### Changed
+
+- The README footer style, and the copyright holder in the license.
+
+## [1.1.0] - 2026-08-19
+
+### Added
+
+- An IP whitelist.
+- A banner image in the README.
+
+## [1.0.0] - 2026-08-17
+
+### Added
+
+- The first release: packet capture, the detection engine with port scan,
+  ARP spoofing, SYN flood and traffic anomaly detectors, SQLite event
+  storage, the web dashboard, and a native desktop app launcher.
+
+[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/Deipedra34/NetSentry/compare/v3.1.0...v3.2.0
+[3.1.0]: https://github.com/Deipedra34/NetSentry/compare/v3.0.0...v3.1.0
+[3.0.0]: https://github.com/Deipedra34/NetSentry/compare/v2.9.0...v3.0.0
+[2.9.0]: https://github.com/Deipedra34/NetSentry/compare/v2.8.0...v2.9.0
+[2.8.0]: https://github.com/Deipedra34/NetSentry/compare/v2.7.0...v2.8.0
+[2.7.0]: https://github.com/Deipedra34/NetSentry/compare/v2.6.1...v2.7.0
+[2.6.1]: https://github.com/Deipedra34/NetSentry/compare/v2.6.0...v2.6.1
+[2.6.0]: https://github.com/Deipedra34/NetSentry/compare/v2.5.0...v2.6.0
+[2.5.0]: https://github.com/Deipedra34/NetSentry/compare/v2.4.1...v2.5.0
+[2.4.1]: https://github.com/Deipedra34/NetSentry/compare/v2.4.0...v2.4.1
+[2.4.0]: https://github.com/Deipedra34/NetSentry/compare/v2.3.0...v2.4.0
+[2.3.0]: https://github.com/Deipedra34/NetSentry/compare/v2.2.0...v2.3.0
+[2.2.0]: https://github.com/Deipedra34/NetSentry/compare/v2.1.0...v2.2.0
+[2.1.0]: https://github.com/Deipedra34/NetSentry/compare/v2.0.0...v2.1.0
+[2.0.0]: https://github.com/Deipedra34/NetSentry/compare/v1.9.0...v2.0.0
+[1.9.0]: https://github.com/Deipedra34/NetSentry/compare/v1.8.0...v1.9.0
+[1.8.0]: https://github.com/Deipedra34/NetSentry/compare/v1.7.0...v1.8.0
+[1.7.0]: https://github.com/Deipedra34/NetSentry/compare/v1.6.0...v1.7.0
+[1.6.0]: https://github.com/Deipedra34/NetSentry/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/Deipedra34/NetSentry/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/Deipedra34/NetSentry/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/Deipedra34/NetSentry/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/Deipedra34/NetSentry/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/Deipedra34/NetSentry/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/Deipedra34/NetSentry/releases/tag/v1.0.0
