@@ -18,3 +18,18 @@ ignore = ["UP006", "UP007", "UP035", "UP045"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["src", "main", "tests"]
+
+[tool.coverage.run]
+# the application code: the src/ package and the main.py entry point
+source = ["src", "main"]
+branch = true
+omit = ["tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+precision = 1
+exclude_also = [
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+]
