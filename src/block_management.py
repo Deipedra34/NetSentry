@@ -562,7 +562,9 @@ class BlockManager:
                 results.append((block_id, False, str(exc)))
         return results
 
-    def change_duration(self, block_id: int, duration_minutes: int, actor: str = ACTOR_LOCAL) -> BlockResult:
+    def change_duration(
+        self, block_id: int, duration_minutes: Optional[int], actor: str = ACTOR_LOCAL
+    ) -> BlockResult:
         """Extends or shortens an active block (manual or automatic). The new
         expiry is counted from now, not from when the block started:
         duration_minutes=60 means "lift it an hour from now", however long
