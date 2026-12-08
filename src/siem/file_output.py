@@ -95,7 +95,9 @@ class FileTransport(Transport):
     def send(self, payload: bytes) -> None:
         if self._sock is None:
             self.connect()
-        handler: _EventFileHandler = self._sock
+        handler = self._sock
+        if not isinstance(handler, _EventFileHandler):  # connect() always opens one
+            raise OSError("the event file is not open")
         handler.error = None
         line = payload[: self.max_bytes].decode("utf-8", errors="replace")
         handler.emit(logging.LogRecord("netsentry.siem.file", logging.INFO, __file__, 0, line, None, None))
