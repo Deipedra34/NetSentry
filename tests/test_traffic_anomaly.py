@@ -33,7 +33,7 @@ def _feed_windows(
     if src_ips is None:
         src_ips = ["10.0.0.1"] * n
     events = []
-    for w, (count, ip) in enumerate(zip(window_counts, src_ips)):
+    for w, (count, ip) in enumerate(zip(window_counts, src_ips, strict=False)):
         events += _feed_window(detector, start=w * detector.window_seconds, count=count, src_ip=ip)
     # Force the last window closed by delivering a packet in the next one.
     events += detector.process_packet(

@@ -110,7 +110,7 @@ def _fit_isolation_forest_bundle(tmp_path: Path) -> Tuple[str, float]:
         "algorithm": "isolation_forest",
         "model": model,
         "feature_names": ml_features.FEATURE_NAMES,
-        "feature_mean": [sum(c) / len(c) for c in zip(*normal_samples)],
+        "feature_mean": [sum(c) / len(c) for c in zip(*normal_samples, strict=False)],
         "feature_std": [0.1] * ml_features.FEATURE_COUNT,
     }
     model_path = tmp_path / "ml_model.joblib"
@@ -157,7 +157,7 @@ def test_windows_are_isolated_per_source_ip() -> None:
     # and A's result must be unaffected by B's very different traffic.
     windows = ml_features.SourceIPFeatureWindows(WINDOW_SECONDS, min_packets=3)
     results = []
-    for packet_a, packet_b in zip(normal_burst("10.0.0.1"), outlier_burst("10.0.0.2")):
+    for packet_a, packet_b in zip(normal_burst("10.0.0.1"), outlier_burst("10.0.0.2"), strict=False):
         results.append(windows.add_packet(packet_a))
         results.append(windows.add_packet(packet_b))
 

@@ -109,7 +109,7 @@ def test_api_stats_timeline_bucket_layout(
     assert len(payload["buckets"]) == bucket_count
 
     starts = [datetime.fromisoformat(b) for b in payload["buckets"]]
-    gaps = {(later - earlier).total_seconds() for earlier, later in zip(starts, starts[1:])}
+    gaps = {(later - earlier).total_seconds() for earlier, later in zip(starts, starts[1:], strict=False)}
     assert gaps == {bucket_seconds}
     assert starts[-1] <= datetime.now(timezone.utc) < starts[-1] + timedelta(seconds=bucket_seconds)
 
