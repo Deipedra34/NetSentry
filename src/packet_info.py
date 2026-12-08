@@ -86,4 +86,4 @@ class PacketInfo:
     def is_syn(self) -> bool:
         """true if SYN flag is set and ACK isn't -- i.e. a connection attempt,
         not part of the handshake response"""
-        return bool(self.tcp_flags) and "S" in self.tcp_flags and "A" not in self.tcp_flags
+        return self.tcp_flags is not None and "S" in self.tcp_flags and "A" not in self.tcp_flags
