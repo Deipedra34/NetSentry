@@ -2,6 +2,12 @@
 
 # NetSentry
 
+[![CI](https://github.com/Deipedra34/NetSentry/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Deipedra34/NetSentry/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/Deipedra34/NetSentry/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Deipedra34/NetSentry/actions/workflows/codeql.yml)
+[![Latest release](https://img.shields.io/github/v/release/Deipedra34/NetSentry?sort=semver)](https://github.com/Deipedra34/NetSentry/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/Deipedra34/NetSentry)](LICENSE)
+[![Python 3.10 to 3.14](https://img.shields.io/badge/python-3.10%20%E2%80%93%203.14-blue)](#development-and-ci)
+
 **NetSentry** is a lightweight, Python-based Network Intrusion Detection
 System (NIDS). It watches live network traffic with [Scapy](https://scapy.net/),
 detects common attack patterns in real time, logs them to a local SQLite
@@ -2960,6 +2966,111 @@ a fake clock instead of real backoff delays, so nothing leaves the
 machine. The Slack and Teams tests (`tests/test_webhook_*.py`,
 `tests/test_notify_cli.py`) fake every HTTP request and every wait, so
 they never contact Slack, Teams or any other host.
+
+---
+
+## Development and CI
+
+### Setting up
+
+```bash
+git clone https://github.com/Deipedra34/NetSentry.git
+cd NetSentry
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements-dev.txt
+pre-commit install               # optional: run ruff and the hygiene checks on every commit
+```
+
+`requirements-dev.txt` adds the test, lint, type-checking and security
+tools to the runtime requirements, pinned to the versions CI uses.
+
+### Running the checks locally
+
+The Makefile runs exactly what CI runs. Without `make` (on Windows, for
+example), run the command next to each target directly:
+
+| Target | Command | What it checks |
+|---|---|---|
+| `make test` | `python -m pytest -q` | the test suite |
+| `make coverage` | `python -m pytest -q --cov --cov-report=term --cov-report=xml` | the tests with branch coverage; fails below 91% |
+| `make lint` | `python -m ruff check .` | pycodestyle, pyflakes, import order, bugbear and pyupgrade rules |
+| `make typecheck` | `python -m mypy` | types in `src/` and `main.py` |
+| `make security` | `python -m bandit -q -c pyproject.toml -r src main.py scripts docker` | common security mistakes |
+| `make audit` | `python -m pip_audit -r requirements.txt` | known vulnerabilities in the dependencies (needs network access) |
+| `make version-check` | `python scripts/check_version.py` | the version is a semantic version with a CHANGELOG.md section |
+| `make check` | all of lint, typecheck, security and test | |
+
+`pre-commit run --all-files` runs the pre-commit hooks on every file. The
+tool settings live in `pyproject.toml`, `.pre-commit-config.yaml` and
+`.hadolint.yaml`.
+
+### What the workflows do
+
+All workflows run with read-only permissions unless a job needs more, pin
+every action to a commit SHA, and never use secrets other than the
+workflow's own `GITHUB_TOKEN`.
+
+- **CI** (`.github/workflows/ci.yml`), on every push to `main` and every
+  pull request:
+  - ruff, mypy, bandit and pip-audit;
+  - the test suite on Python 3.10, 3.11, 3.12, 3.13 and 3.14 on Linux, and
+    on 3.10 and 3.14 on Windows and macOS;
+  - a coverage run that uploads `coverage.xml` and fails below 91%;
+  - the version consistency check and actionlint for the workflow files;
+  - the Docker image build and a smoke test: the container is started in
+    dashboard-only mode (`--web-only`, no added capabilities) until its
+    health check passes, and the dashboard is requested once;
+  - hadolint for the Dockerfile and `docker compose config` for
+    `docker-compose.yml`.
+
+  Nothing in CI needs administrator rights, a capture driver or real
+  traffic; live packet capture isn't tested there.
+- **CodeQL** (`.github/workflows/codeql.yml`): code scanning of the Python
+  code on pushes, pull requests and weekly. Findings appear under the
+  repository's Security tab.
+- **Release** (`.github/workflows/release.yml`): see below.
+
+### Releases and the Docker image
+
+1. Update `__version__` in `src/__init__.py` and move the
+   `[Unreleased]` entries in `CHANGELOG.md` to a section for the new
+   version. `make version-check` should pass.
+2. Tag the commit and push the tag:
+
+   ```bash
+   git tag -a v3.3.0 -m "NetSentry v3.3.0"
+   git push origin v3.3.0
+   ```
+
+The release workflow then:
+
+- checks that the tag matches the version in `src/__init__.py`, and stops
+  if it doesn't;
+- runs the test suite again;
+- packages the tagged source with `git archive` (`.tar.gz`, `.zip` and
+  `SHA256SUMS`);
+- publishes the image to `ghcr.io/deipedra34/netsentry` with the tags
+  `3.3.0`, `3.3`, `3`, `latest` and `sha-<commit>`, OCI labels, an SPDX
+  SBOM and a signed build provenance attestation
+  (`gh attestation verify oci://ghcr.io/deipedra34/netsentry:3.3.0 --owner Deipedra34`).
+  A pre-release tag such as `v3.4.0-rc.1` gets only its own tag and the
+  SHA tag, never `latest`;
+- attaches the archives and the SBOM to the GitHub release for the tag.
+  Release notes are written by hand: an existing release keeps its title
+  and notes, and if there is none yet, a **draft** is created for you to
+  write up and publish.
+
+Nothing is published for a tag that fails a check, and the workflow
+doesn't run in forks.
+
+### Dependabot
+
+`.github/dependabot.yml` checks pip packages, the GitHub Actions (their
+SHA pins included) and the Docker base image once a week, on Mondays.
+Minor and patch updates of each kind arrive together as one pull request;
+major updates come one at a time. Each kind has a limit on open pull
+requests, and the commit messages start with `deps`, `ci` or `docker`.
 
 ---
 
