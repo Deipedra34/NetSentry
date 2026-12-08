@@ -1,0 +1,50 @@
+# Release: runs when a version tag (v1.2.3, or a pre-release like
+# v1.3.0-rc.1) is pushed. Nothing is published unless the tag matches the
+# project version and the tests pass. See README.md "Development and CI".
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+# one run per tag, and a release run is never cancelled halfway
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Check the tag against the project version
+    # never on forks: only the main repository publishes releases
+    if: github.repository == 'Deipedra34/NetSentry'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Check that the tag names the version in src/__init__.py
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python scripts/check_version.py "${TAG}"
+      - name: Read the version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          if [[ "${version}" == *-* ]]; then
+            echo "prerelease=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "prerelease=false" >> "${GITHUB_OUTPUT}"
+          fi
