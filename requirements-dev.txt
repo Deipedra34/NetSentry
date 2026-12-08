@@ -1,3 +1,16 @@
 -r requirements.txt
+
+# tests
 pytest>=8.0.0
 pytest-cov>=5.0.0
+
+# lint, type checking and security scanning -- the same tools CI runs
+# (README.md "Development and CI"). Pinned so a new release can't change
+# what passes; Dependabot proposes updates.
+ruff==0.17.6
+mypy==2.4.1
+types-requests==2.33.0.20261030
+types-PyYAML==6.0.12.20261206
+bandit==1.9.4
+pip-audit==2.10.1
+pre-commit==4.7.0
