@@ -134,3 +134,19 @@ jobs:
       # package that ships with NetSentry against the PyPI advisory database
       - name: Audit the runtime dependencies (same as `make audit`)
         run: python -m pip_audit -r requirements.txt
+
+  security:
+    name: Security scan (bandit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install bandit (the version pinned in requirements-dev.txt)
+        run: python -m pip install "$(grep -E '^bandit==' requirements-dev.txt)"
+      - name: Run bandit (same as `make security`)
+        run: python -m bandit -q -c pyproject.toml -r src main.py scripts docker
