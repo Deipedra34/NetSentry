@@ -606,7 +606,8 @@ def _init_block_management(
             return _refused(exc)
 
 
-def create_app(
+# bandit B107: an empty password means legacy Basic Auth is off, not a credential
+def create_app(  # nosec B107
     database: Database,
     refresh_interval: int = 5,
     username: str = "",

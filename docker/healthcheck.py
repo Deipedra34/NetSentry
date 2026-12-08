@@ -40,7 +40,8 @@ def main() -> int:
         context.verify_mode = ssl.CERT_NONE
 
     try:
-        with urllib.request.urlopen(request, timeout=4, context=context) as response:
+        # bandit B310: always http(s)://<dashboard host>/healthz, built above
+        with urllib.request.urlopen(request, timeout=4, context=context) as response:  # nosec B310
             return 0 if response.status == 200 else 1
     except Exception as exc:  # noqa: BLE001 - any failure just means unhealthy
         print(f"healthcheck failed: {exc}", file=sys.stderr)

@@ -291,7 +291,8 @@ class NotificationDispatcher:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            urllib.request.urlopen(request, timeout=10)  # nosec B310 - https only, checked above
+            # bandit B310: https only, checked above
+            urllib.request.urlopen(request, timeout=10)  # nosec B310
         except Exception as exc:  # noqa: BLE001 - a bad webhook must not take down the engine
             logger.warning("Discord notification failed: %s", exc)
             return _reason(exc)
@@ -308,7 +309,8 @@ class NotificationDispatcher:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            urllib.request.urlopen(request, timeout=10)  # nosec B310 - fixed https://api.telegram.org URL
+            # bandit B310: a fixed https://api.telegram.org URL
+            urllib.request.urlopen(request, timeout=10)  # nosec B310
         except Exception as exc:  # noqa: BLE001 - a bad token/chat id must not take down the engine
             logger.warning("Telegram notification failed: %s", exc)
             return _reason(exc)

@@ -19,7 +19,8 @@ import math
 from datetime import datetime
 from functools import partial
 from typing import IO, Any, Dict, List, Optional, Tuple, Union
-from xml.sax.saxutils import escape
+# escapes text for reportlab's paragraph markup; nothing is parsed as XML
+from xml.sax.saxutils import escape  # nosec B406
 
 from reportlab.graphics.charts.barcharts import HorizontalBarChart, VerticalBarChart
 from reportlab.graphics.shapes import Drawing
