@@ -16,7 +16,7 @@ import ipaddress
 import re
 import socket
 from dataclasses import dataclass
-from typing import Any, Callable, List, Optional, Sequence
+from typing import Any, Callable, List, Optional, Sequence, Union
 from urllib.parse import urlsplit
 
 MAX_URL_LENGTH = 2048
@@ -32,6 +32,7 @@ _INTERNAL_SUFFIXES = (".localhost", ".internal", ".local")
 _NUMERIC_HOST = re.compile(r"^[0-9a-fx.]+$", re.IGNORECASE)
 
 Resolver = Callable[[str], List[str]]
+IPAddress = Union[ipaddress.IPv4Address, ipaddress.IPv6Address]
 
 
 class WebhookURLError(ValueError):
@@ -49,7 +50,7 @@ class WebhookURL:
     custom_host: bool
 
 
-def _as_ip(host: str) -> Optional[ipaddress._BaseAddress]:
+def _as_ip(host: str) -> Optional[IPAddress]:
     """host as an IP address, including the shorthand forms (decimal,
     hex, octal, fewer dots) that resolvers accept for IPv4."""
     try:
@@ -64,7 +65,7 @@ def _as_ip(host: str) -> Optional[ipaddress._BaseAddress]:
     return None
 
 
-def is_public_address(address: ipaddress._BaseAddress) -> bool:
+def is_public_address(address: IPAddress) -> bool:
     """True only for globally routable unicast addresses: loopback,
     private, link-local (cloud metadata lives at 169.254.169.254),
     carrier-grade NAT, multicast and reserved ranges are all refused."""
