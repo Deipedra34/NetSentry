@@ -1,0 +1,23 @@
+# Editor settings shared by everyone working on NetSentry: https://editorconfig.org
+# Line endings are left to git (.gitattributes), so they aren't set here.
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{yml,yaml,json,toml}]
+indent_size = 2
+
+[*.{html,css,js}]
+indent_size = 2
+
+[*.md]
+# two trailing spaces are a line break in Markdown
+trim_trailing_whitespace = false
+
+[Makefile]
+indent_style = tab
