@@ -123,7 +123,9 @@ def build_slack_message(
 
     message: Dict[str, Any] = {
         "text": fallback[:MAX_FALLBACK_TEXT],
-        "attachments": [{"color": style.color, "fallback": fallback[:MAX_FALLBACK_TEXT], "blocks": blocks[:MAX_BLOCKS]}],
+        "attachments": [
+            {"color": style.color, "fallback": fallback[:MAX_FALLBACK_TEXT], "blocks": blocks[:MAX_BLOCKS]}
+        ],
         "unfurl_links": False,
         "unfurl_media": False,
     }

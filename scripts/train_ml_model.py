@@ -214,7 +214,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--pcap-dir",
-        help="Directory of .pcap files to build features from, used with --db (default: config.yaml's pcap_export.output_dir).",
+        help=(
+            "Directory of .pcap files to build features from, used with --db "
+            "(default: config.yaml's pcap_export.output_dir)."
+        ),
     )
     parser.add_argument(
         "-c", "--config",
@@ -233,12 +236,18 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--contamination",
         type=float,
-        help="Expected proportion of anomalous traffic, IsolationForest only (default: config.yaml's ml_anomaly.contamination).",
+        help=(
+            "Expected proportion of anomalous traffic, IsolationForest only "
+            "(default: config.yaml's ml_anomaly.contamination)."
+        ),
     )
     parser.add_argument(
         "--feature-window-seconds",
         type=float,
-        help="Size of the per-source-IP feature window in seconds (default: config.yaml's ml_anomaly.feature_window_seconds).",
+        help=(
+            "Size of the per-source-IP feature window in seconds "
+            "(default: config.yaml's ml_anomaly.feature_window_seconds)."
+        ),
     )
     return parser.parse_args(argv)
 

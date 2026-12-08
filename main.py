@@ -210,11 +210,17 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--duration", type=int, metavar="MINUTES",
         help="How long --block lasts, in minutes (0 = permanent; default: block_management.default_duration_minutes).",
     )
-    blocks_group.add_argument("--reason", metavar="TEXT", help="Why --block was used (shown in the dashboard and audit log).")
+    blocks_group.add_argument(
+        "--reason", metavar="TEXT", help="Why --block was used (shown in the dashboard and audit log)."
+    )
     block_commands.add_argument("--unblock", metavar="IP", help="Lift the block on an IP address or CIDR range.")
     block_commands.add_argument("--list-blocks", action="store_true", help="List the active blocks.")
-    block_commands.add_argument("--audit-log", action="store_true", help="Show the block management audit log, newest first.")
-    blocks_group.add_argument("--limit", type=int, metavar="N", help="How many --audit-log entries to show (default 50).")
+    block_commands.add_argument(
+        "--audit-log", action="store_true", help="Show the block management audit log, newest first."
+    )
+    blocks_group.add_argument(
+        "--limit", type=int, metavar="N", help="How many --audit-log entries to show (default 50)."
+    )
     return parser.parse_args(argv)
 
 
@@ -355,7 +361,10 @@ def run_block_command(args: argparse.Namespace, config: Config, database: Databa
                 print("The audit log is empty.")
             for entry in entries:
                 when = entry.timestamp.strftime("%Y-%m-%d %H:%M:%S UTC")
-                print(f"{when}  {entry.actor:<12} {entry.action:<16} {entry.target:<20} {entry.result:<8} {entry.details}")
+                print(
+                    f"{when}  {entry.actor:<12} {entry.action:<16} {entry.target:<20} "
+                    f"{entry.result:<8} {entry.details}"
+                )
     except BlockRefused as exc:
         print(f"Refused ({exc.rule}): {exc}", file=sys.stderr)
         return 1

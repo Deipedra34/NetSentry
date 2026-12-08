@@ -93,7 +93,9 @@ class Transport:
     kind = "base"
     max_bytes = DEFAULT_MAX_BYTES
 
-    def __init__(self, host: str, port: int, timeout: float = SEND_TIMEOUT, resolver: Resolver = socket.getaddrinfo) -> None:
+    def __init__(
+        self, host: str, port: int, timeout: float = SEND_TIMEOUT, resolver: Resolver = socket.getaddrinfo
+    ) -> None:
         self.host = host
         self.port = port
         self.timeout = timeout

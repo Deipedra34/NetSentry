@@ -353,7 +353,9 @@ class BlockManager:
         )
         self.database.add_audit_entry(entry)
         level = logging.WARNING if result in ("refused", "failed") else logging.INFO
-        logger.log(level, "Block management: %s %s %s -> %s (%s)", entry.actor, action, entry.target, result, entry.details)
+        logger.log(
+            level, "Block management: %s %s %s -> %s (%s)", entry.actor, action, entry.target, result, entry.details
+        )
 
     def _refuse(self, actor: str, action: str, target: str, exc: BlockRefused) -> BlockRefused:
         self._audit(actor, action, target, "refused", f"refused by rule '{exc.rule}': {exc}")
@@ -373,7 +375,9 @@ class BlockManager:
             raise BlockRefused("invalid_duration", "The duration must be a whole number of minutes (0 = permanent).")
         if minutes == 0:
             if not self.settings.allow_permanent:
-                raise BlockRefused("permanent_not_allowed", "Permanent blocks are disabled (block_management.allow_permanent).")
+                raise BlockRefused(
+                    "permanent_not_allowed", "Permanent blocks are disabled (block_management.allow_permanent)."
+                )
             return 0
         if minutes > self.settings.max_duration_minutes:
             raise BlockRefused(
@@ -508,7 +512,9 @@ class BlockManager:
         target = blocked.source_ip
         if blocked.dry_run:
             self.database.move_block_to_history(blocked, "unblocked", printable(actor, 64), self._now())
-            self._audit(actor, "unblock", target, "success", "removed a dry-run entry (it was never applied at the firewall)")
+            self._audit(
+                actor, "unblock", target, "success", "removed a dry-run entry (it was never applied at the firewall)"
+            )
             return BlockResult(blocked, f"Removed {target} (it was a dry-run entry, never applied).", applied=False)
 
         try:
@@ -526,7 +532,8 @@ class BlockManager:
             self.database.move_block_to_history(blocked, "unblocked", printable(actor, 64), self._now())
             self._audit(
                 actor, "unblock", target, "dry_run",
-                f"removed from the list; the firewall rule was not touched (dry run); would have run: {' '.join(command)}",
+                "removed from the list; the firewall rule was not touched (dry run); "
+                f"would have run: {' '.join(command)}",
             )
             return BlockResult(
                 blocked,

@@ -82,7 +82,10 @@ def _card(
     if alert.threat_summary:
         facts.append(("Threat intel", alert.threat_summary))
     body.append(
-        {"type": "FactSet", "facts": [{"title": title, "value": teams_text(value, fact_length)} for title, value in facts]}
+        {
+            "type": "FactSet",
+            "facts": [{"title": title, "value": teams_text(value, fact_length)} for title, value in facts],
+        }
     )
     if details:
         body.append({"type": "TextBlock", "text": details, "wrap": True})
