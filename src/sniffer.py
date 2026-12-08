@@ -325,12 +325,12 @@ class NetworkSniffer:
         failed = dict(self._failures)
         succeeded = [iface for iface in interfaces if iface not in failed]
 
-        for iface, exc in failed.items():
-            logger.warning("Interface %r failed to start: %s", iface or "<default>", exc)
+        for iface, error in failed.items():
+            logger.warning("Interface %r failed to start: %s", iface or "<default>", error)
 
         if not succeeded:
-            reasons = "; ".join(f"{iface or '<default>'}: {exc}" for iface, exc in failed.items())
-            if failed and all(isinstance(exc, PermissionError) for exc in failed.values()):
+            reasons = "; ".join(f"{iface or '<default>'}: {error}" for iface, error in failed.items())
+            if failed and all(isinstance(error, PermissionError) for error in failed.values()):
                 raise PermissionError(
                     "Insufficient privileges to capture packets on any interface "
                     f"({reasons}). Re-run as root (Linux/macOS) or Administrator "
