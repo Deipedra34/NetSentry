@@ -143,7 +143,7 @@ def _feature_stats(X: Sequence[Sequence[float]]) -> Tuple[List[float], List[floa
     """Per-feature mean/std across the whole training set, stored in the
     model bundle so MLAnomalyDetector can report which raw features were
     most unusual (z-score) alongside an anomaly score."""
-    columns = list(zip(*X))
+    columns = list(zip(*X, strict=False))
     mean = [statistics.fmean(column) for column in columns]
     std = [statistics.pstdev(column) for column in columns]
     return mean, std

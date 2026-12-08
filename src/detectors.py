@@ -763,12 +763,12 @@ class MLAnomalyDetector(Detector):
         names = self._bundle.get("feature_names") or ml_features.FEATURE_NAMES
         mean = self._bundle.get("feature_mean")
         std = self._bundle.get("feature_std")
-        raw = ", ".join(f"{name}={value:.2f}" for name, value in zip(names, vector))
+        raw = ", ".join(f"{name}={value:.2f}" for name, value in zip(names, vector, strict=False))
 
         if mean and std and len(mean) == len(vector) and len(std) == len(vector):
             z_scores = [
                 (name, (value - m) / s if s else 0.0)
-                for name, value, m, s in zip(names, vector, mean, std)
+                for name, value, m, s in zip(names, vector, mean, std, strict=False)
             ]
             top = sorted(z_scores, key=lambda item: abs(item[1]), reverse=True)[:3]
             unusual = ", ".join(f"{name} (z={z:.1f})" for name, z in top)
@@ -1539,7 +1539,7 @@ class BeaconingDetector(Detector):
         or None if it doesn't."""
         intervals = [
             later - earlier
-            for earlier, later in zip(events, events[1:])
+            for earlier, later in zip(events, events[1:], strict=False)
             if self.min_interval_seconds <= later - earlier <= self.max_interval_seconds
         ]
         if len(intervals) < self._min_on_beat:
