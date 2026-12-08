@@ -2,7 +2,7 @@
 
 # tests
 pytest>=8.0.0
-pytest-cov>=5.0.0
+pytest-cov>=7.1.0
 
 # lint, type checking and security scanning -- the same tools CI runs
 # (README.md "Development and CI"). Pinned so a new release can't change
