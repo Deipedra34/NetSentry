@@ -207,17 +207,16 @@ def _init_auth(
             valid = auth.verify_password(user.password_hash if user else None, password)
         else:
             valid = auth.verify_password(None, "")  # same work, never a match
-        if not valid or user is None or user.disabled:
+        # a stored account always has an id; checked so the type is known too
+        if not valid or user is None or user.disabled or user.id is None:
             limiter.record_failure(*keys)
             logger.warning("Failed dashboard login for %r from %s", username, client_ip)
             return _failed(GENERIC_LOGIN_ERROR, 401)
 
         limiter.reset(keys[0])
         now = clock()
-        auth.start_login_session(user.id, now)  # type: ignore[arg-type]
-        database.update_last_login(  # type: ignore[arg-type]
-            user.id, datetime.datetime.fromtimestamp(now, tz=datetime.timezone.utc)
-        )
+        auth.start_login_session(user.id, now)
+        database.update_last_login(user.id, datetime.datetime.fromtimestamp(now, tz=datetime.timezone.utc))
         logger.info("User %r signed in to the dashboard from %s", user.username, client_ip)
         return redirect(next_url)
 
