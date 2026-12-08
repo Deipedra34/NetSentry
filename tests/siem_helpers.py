@@ -92,7 +92,7 @@ class Collector:
             except OSError:
                 pass
 
-    def wait_for(self, predicate: Callable[["Collector"], bool], timeout: float = 5.0) -> bool:
+    def wait_for(self, predicate: Callable[[Collector], bool], timeout: float = 5.0) -> bool:
         with self._changed:
             return self._changed.wait_for(lambda: predicate(self), timeout)
 

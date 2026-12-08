@@ -18,7 +18,6 @@ from src.config import Config, load_config
 from src.database import Database, Event
 from src.engine import DetectionEngine
 from src.threat_intel import ABUSEIPDB_URL, ThreatIntelLookup
-
 from tests.conftest import make_packet
 
 PUBLIC_IP = "45.33.12.9"

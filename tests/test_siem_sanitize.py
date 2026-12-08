@@ -72,8 +72,8 @@ def test_to_text_stringifies_other_values() -> None:
 
 
 def test_truncate_utf8_never_splits_a_character() -> None:
-    data = "aéé".encode("utf-8")  # 1 + 2 + 2 bytes
-    assert truncate_utf8(data, 4) == "aé".encode("utf-8")
+    data = "aéé".encode()  # 1 + 2 + 2 bytes
+    assert truncate_utf8(data, 4) == "aé".encode()
     assert truncate_utf8(data, 2) == b"a"
     assert truncate_utf8(data, 10) == data
 

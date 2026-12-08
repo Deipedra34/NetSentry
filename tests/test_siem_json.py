@@ -136,7 +136,7 @@ def test_log_injection_stays_inside_one_value(payload: str) -> None:
     record = _record(details=payload)
     for settings in (PLAIN, ECS):
         data = format_json(record, settings)
-        assert " ".encode("utf-8") not in data
+        assert " ".encode() not in data
         document = _load(data)
         if settings.ecs_fields:
             assert document["log"]["level"] == "high"

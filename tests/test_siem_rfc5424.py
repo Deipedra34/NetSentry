@@ -139,7 +139,7 @@ def test_log_injection_through_any_field(payload: str) -> None:
     record["source_country"] = payload
     message = format_rfc5424(record, FormatSettings(hostname=payload, app_name=payload, procid=payload))
     assert b"\n" not in message and b"\r" not in message
-    assert " ".encode("utf-8") not in message
+    assert " ".encode() not in message
     header, params, _ = parse(message)
     # exactly one structured data element, with exactly our parameters
     assert [name for name, _ in params].count("sensor") == 1

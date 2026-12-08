@@ -9,6 +9,8 @@ import pytest
 
 from src.webhooks.sanitize import (
     ZERO_WIDTH_SPACE as ZWSP,
+)
+from src.webhooks.sanitize import (
     defang,
     neutralize_broadcast_mentions,
     slack_text,

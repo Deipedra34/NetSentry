@@ -39,7 +39,7 @@ def _free_port() -> int:
 def test_octet_counting_frame() -> None:
     assert frame(b"<13>1 hello", "octet_counting") == b"11 <13>1 hello"
     # the count is in bytes, not characters
-    assert frame("é".encode("utf-8"), "octet_counting") == b"2 \xc3\xa9"
+    assert frame("é".encode(), "octet_counting") == b"2 \xc3\xa9"
 
 
 def test_newline_frame() -> None:
@@ -194,7 +194,7 @@ def test_resolve_passes_lookup_errors_on() -> None:
     ("error", "reason"),
     [
         (ConnectionRefusedError(), "connection refused"),
-        (socket.timeout(), "timed out"),
+        (TimeoutError(), "timed out"),
         (TimeoutError(), "timed out"),
         (socket.gaierror(), "hostname could not be resolved"),
         (ConnectionResetError(), "connection lost"),
