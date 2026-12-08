@@ -3,7 +3,7 @@
 #
 # Pinned to bookworm: the entrypoint relies on setpriv from its util-linux,
 # and libpcap0.8 below is bookworm's package name.
-FROM python:3.11-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
