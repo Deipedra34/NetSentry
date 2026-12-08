@@ -414,7 +414,8 @@ class BlockManager:
                     "(block_management.max_manual_blocks); unblock some first.",
                 )
         except BlockRefused as exc:
-            raise self._refuse(actor, "block", target, exc)
+            self._refuse(actor, "block", target, exc)
+            raise
 
         expires_at = self._expires_at(minutes)
         how_long = describe_duration(minutes)
@@ -513,7 +514,7 @@ class BlockManager:
         try:
             command = build_unblock_command(target, blocked.rule_identifier)
         except ValueError as exc:
-            raise self._fail(actor, "unblock", target, f"Can't build the unblock command: {exc}")
+            raise self._fail(actor, "unblock", target, f"Can't build the unblock command: {exc}") from exc
         if command is None:
             raise self._fail(actor, "unblock", target, "Firewall unblocking isn't supported on this operating system.")
         logger.info("Firewall unblock command for %s [%s]: %s", target, actor, " ".join(command))
@@ -574,7 +575,8 @@ class BlockManager:
                 raise BlockRefused("invalid_duration", "Give the new duration in minutes (0 = permanent).")
             minutes = self.duration_minutes(duration_minutes)
         except BlockRefused as exc:
-            raise self._refuse(actor, "change_duration", blocked.source_ip, exc)
+            self._refuse(actor, "change_duration", blocked.source_ip, exc)
+            raise
 
         previous = blocked.expires_at
         blocked.expires_at = self._expires_at(minutes)
@@ -595,7 +597,8 @@ class BlockManager:
             if blocked is None:
                 raise BlockRefused("not_found", f"{printable(target, MAX_TARGET_LENGTH)} is not currently blocked.")
         except BlockRefused as exc:
-            raise self._refuse(actor, "unblock", target, exc)
+            self._refuse(actor, "unblock", target, exc)
+            raise
         return self.unblock(blocked.id, actor)  # type: ignore[arg-type]
 
 
