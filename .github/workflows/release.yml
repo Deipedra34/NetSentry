@@ -121,10 +121,30 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # 3.3.0, 3.3, 3 and sha-<commit>; "latest" only for a final release.
+      # Pre-release versions (3.4.0-rc.1) get only their own tag and the SHA.
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.image.outputs.name }}
+          flavor: |
+            latest=${{ needs.verify.outputs.prerelease == 'false' }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=sha,format=long
+          labels: |
+            org.opencontainers.image.title=NetSentry
+            org.opencontainers.image.description=Lightweight Python network intrusion detection system with a web dashboard
+            org.opencontainers.image.vendor=Deipedra34
+            org.opencontainers.image.documentation=https://github.com/${{ github.repository }}#readme
       - name: Build and push
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
-          tags: ${{ steps.image.outputs.name }}:${{ needs.verify.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
