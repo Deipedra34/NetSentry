@@ -4,3 +4,6 @@
 # Shell scripts run inside the Linux container, so keep them LF even on a
 # Windows checkout (core.autocrlf would otherwise break the shebang)
 *.sh text eol=lf
+
+# make needs LF too: a CR at the end of a recipe line ends up in the command
+Makefile text eol=lf
