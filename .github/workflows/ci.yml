@@ -203,3 +203,42 @@ jobs:
           tags: netsentry:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Live capture isn't tested here: the smoke test runs the dashboard
+      # only (--web-only), with no added capabilities.
+      - name: Start the container (dashboard only)
+        run: |
+          docker run --detach --name netsentry-smoke \
+            --publish 127.0.0.1:5000:5000 \
+            --health-interval 5s \
+            netsentry:ci python main.py --web-only
+      - name: Wait for the health check (at most 3 minutes)
+        run: |
+          for _ in $(seq 1 36); do
+            status="$(docker inspect --format '{{.State.Health.Status}}' netsentry-smoke)"
+            echo "health: ${status}"
+            if [ "${status}" = "healthy" ]; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::the container did not become healthy within 3 minutes"
+          exit 1
+      - name: Request the dashboard
+        run: |
+          # the image's own health check, with whatever auth config.yaml sets up
+          docker exec netsentry-smoke python docker/healthcheck.py
+          code="$(curl --silent --insecure --output /dev/null --write-out '%{http_code}' https://127.0.0.1:5000/)"
+          echo "GET / -> HTTP ${code}"
+          # the shipped config.yaml turns on Basic Auth: a 401 is the dashboard answering too
+          case "${code}" in
+            200|401) ;;
+            *) echo "::error::unexpected HTTP ${code} from the dashboard"; exit 1 ;;
+          esac
+      - name: Show the container logs
+        if: failure()
+        run: |
+          docker inspect --format '{{json .State.Health}}' netsentry-smoke || true
+          docker logs netsentry-smoke || true
+      - name: Remove the container
+        if: always()
+        run: docker rm --force netsentry-smoke || true
