@@ -137,3 +137,15 @@ def test_email_failure_is_logged_and_swallowed(caplog) -> None:
             dispatcher.notify(_make_event())  # must not raise
 
     assert "Email notification failed" in caplog.text
+
+
+def test_discord_refuses_non_https_webhook_urls() -> None:
+    config = Config()
+    config.notifications.discord.enabled = True
+    dispatcher = NotificationDispatcher(config)
+    for url in ("file:///etc/passwd", "http://discord.com/api/webhooks/x/y", "ftp://example.com/x", ""):
+        config.notifications.discord.webhook_url = url
+        with patch("src.notifications.urllib.request.urlopen") as mock_urlopen:
+            reason = dispatcher._send_discord(_make_event())
+        mock_urlopen.assert_not_called()
+        assert reason == "the webhook URL must start with https://"

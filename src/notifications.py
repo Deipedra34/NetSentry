@@ -267,6 +267,10 @@ class NotificationDispatcher:
         """Sends one Discord alert. None if it went out, otherwise why not
         (also logged) -- the same for the Telegram and email sends."""
         webhook_url = self.config.notifications.discord.webhook_url
+        # urlopen would also open file:// and other schemes; Discord webhooks are https
+        if not webhook_url.lower().startswith("https://"):
+            logger.warning("Discord notification skipped: notifications.discord.webhook_url must start with https://")
+            return "the webhook URL must start with https://"
         payload = {
             "embeds": [
                 {
@@ -287,7 +291,7 @@ class NotificationDispatcher:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            urllib.request.urlopen(request, timeout=10)
+            urllib.request.urlopen(request, timeout=10)  # nosec B310 - https only, checked above
         except Exception as exc:  # noqa: BLE001 - a bad webhook must not take down the engine
             logger.warning("Discord notification failed: %s", exc)
             return _reason(exc)
@@ -304,7 +308,7 @@ class NotificationDispatcher:
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
-            urllib.request.urlopen(request, timeout=10)
+            urllib.request.urlopen(request, timeout=10)  # nosec B310 - fixed https://api.telegram.org URL
         except Exception as exc:  # noqa: BLE001 - a bad token/chat id must not take down the engine
             logger.warning("Telegram notification failed: %s", exc)
             return _reason(exc)
