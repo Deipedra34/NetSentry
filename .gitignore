@@ -66,6 +66,9 @@ netsentry.log
 !.env.example
 # dashboard session signing key (auth.secret_key_path)
 data/secret_key
+# the dashboard's self-signed TLS key and certificate (web.cert_file /
+# web.key_file): generated on first start, unique to each install
+certs/*.pem
 
 # --- Editors / OS ---
 .vscode/

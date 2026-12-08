@@ -29,6 +29,8 @@ data/*.joblib
 .env
 .env.*
 data/secret_key
+# the dashboard's TLS key/certificate: each container generates its own
+certs/*.pem
 
 # --- Editors / OS ---
 .vscode/
