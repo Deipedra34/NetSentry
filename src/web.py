@@ -653,8 +653,8 @@ def create_app(
     auth_enabled = bool(auth_config is not None and auth_config.enabled) and not disable_auth
     app.config["NETSENTRY_AUTH_ENABLED"] = auth_enabled
     app.config["NETSENTRY_CLOCK"] = clock
-    if auth_enabled:
-        assert auth_config is not None
+    # auth_enabled implies auth_config is set; both checked for the type checker
+    if auth_enabled and auth_config is not None:
         _init_sessions(app, auth_config, tls)
         _init_auth(app, database, auth_config, clock)
         _init_user_management(app, database, auth_config)

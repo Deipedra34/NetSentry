@@ -155,9 +155,11 @@ class UdpTransport(Transport):
     def send(self, payload: bytes) -> None:
         if self._sock is None:
             self.connect()
-        assert self._sock is not None
+        sock = self._sock
+        if sock is None:  # connect() raises rather than leaving it unset
+            raise OSError("not connected")
         try:
-            self._sock.send(payload[: self.max_bytes])
+            sock.send(payload[: self.max_bytes])
         except OSError:
             self.close()
             raise
@@ -272,9 +274,11 @@ class TcpTransport(Transport):
     def send(self, payload: bytes) -> None:
         if self._sock is None or self._peer_closed():
             self.connect()
-        assert self._sock is not None
+        sock = self._sock
+        if sock is None:  # connect() raises rather than leaving it unset
+            raise OSError("not connected")
         try:
-            self._sock.sendall(frame(payload[: self.max_bytes], self.framing))
+            sock.sendall(frame(payload[: self.max_bytes], self.framing))
         except OSError:
             self.close()
             raise
