@@ -255,3 +255,16 @@ jobs:
         with:
           dockerfile: Dockerfile
           config: .hadolint.yaml
+
+  compose:
+    name: docker-compose.yml check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # parses the file, checks it against the Compose schema and resolves
+      # every ${...} the way `docker compose up` would
+      - name: Validate docker-compose.yml
+        run: docker compose --file docker-compose.yml config --quiet
