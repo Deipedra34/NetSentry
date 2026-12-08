@@ -29,6 +29,22 @@ pytest
    pytest -q
    ```
 
+## Checks and pull requests
+
+CI runs ruff, mypy, bandit, pip-audit and the tests on every pull request.
+Run the same checks locally before pushing:
+
+```bash
+make check            # lint, typecheck, security and test
+make coverage         # the tests with the coverage threshold
+pre-commit install    # optional: ruff and hygiene hooks on every commit
+```
+
+Without `make`, the README's "Development and CI" section lists the
+command behind each target. Fill in the pull request template, and add an
+entry under `[Unreleased]` in `CHANGELOG.md` for anything users will
+notice.
+
 ## Adding a new detector
 
 1. Add a class to `src/detectors.py` implementing the `Detector` interface
