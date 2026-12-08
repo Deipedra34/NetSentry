@@ -5,7 +5,7 @@
 
 PYTHON ?= python
 
-.PHONY: help install test coverage lint typecheck security audit check
+.PHONY: help install test coverage lint typecheck security audit check version-check
 
 help:
 	@echo "make install    install the development requirements"
@@ -15,6 +15,7 @@ help:
 	@echo "make typecheck  mypy"
 	@echo "make security   bandit"
 	@echo "make audit      pip-audit (needs network access)"
+	@echo "make version-check  the version in src/__init__.py and CHANGELOG.md agree"
 	@echo "make check      lint, typecheck, security and test"
 
 install:
@@ -39,3 +40,6 @@ audit:
 	$(PYTHON) -m pip_audit -r requirements.txt
 
 check: lint typecheck security test
+
+version-check:
+	$(PYTHON) scripts/check_version.py
