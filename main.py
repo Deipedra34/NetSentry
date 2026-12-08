@@ -273,15 +273,15 @@ def run_user_command(args: argparse.Namespace, config: Config, database: Databas
             if not config.auth.enabled:
                 print("Note: auth.enabled is false in the config, so the dashboard doesn't ask for a login yet.")
         elif args.set_password:
-            user = database.get_user_by_username(args.set_password)
-            if user is None:
+            account = database.get_user_by_username(args.set_password)
+            if account is None:
                 raise auth.AccountError(f"No user named {args.set_password!r}.")
-            password = _prompt_new_password(user.username)
+            password = _prompt_new_password(account.username)
             if password is None:
                 return 1
-            auth.set_account_password(database, user.username, password, min_length)
-            logger.info("CLI: set a new password for dashboard user %r", user.username)
-            print(f"Password for {user.username!r} updated.")
+            auth.set_account_password(database, account.username, password, min_length)
+            logger.info("CLI: set a new password for dashboard user %r", account.username)
+            print(f"Password for {account.username!r} updated.")
         elif args.list_users:
             users = database.list_users()
             if not users:
