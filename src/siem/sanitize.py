@@ -30,7 +30,7 @@ _NOT_PRINTUSASCII = re.compile(r"[^\x21-\x7e]")
 _NOT_SD_NAME = re.compile(r'[^\x21-\x7e]|[= \]"]')
 
 
-def _escape_control(match: "re.Match[str]") -> str:
+def _escape_control(match: re.Match[str]) -> str:
     char = match.group(0)
     named = _NAMED_ESCAPES.get(char)
     if named:

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
-from typing import Dict, List, Union
+from typing import List, Union
 
 from src.auto_block import AutoBlocker
 from src.config import Config

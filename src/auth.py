@@ -16,7 +16,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from functools import lru_cache, wraps
+from functools import cache, wraps
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Tuple, TypeVar, cast
 from urllib.parse import urlencode, urlsplit
@@ -62,7 +62,7 @@ class AccountError(ValueError):
     the admin making the change (CLI or user management page)."""
 
 
-@lru_cache(maxsize=None)
+@cache
 def password_hash_method() -> str:
     """The strongest hashing method this werkzeug/Python build supports:
     scrypt when hashlib has it (needs OpenSSL 1.1+, which is nearly
@@ -80,7 +80,7 @@ def hash_password(password: str) -> str:
     return generate_password_hash(password, method=password_hash_method())
 
 
-@lru_cache(maxsize=None)
+@cache
 def _dummy_hash() -> str:
     """A throwaway hash, computed once, to check against when a login names
     a user that doesn't exist -- see verify_password()."""
@@ -271,7 +271,7 @@ class LoginLimiter:
         self._clock = clock
         self._lock = threading.Lock()
         # key -> (failure timestamps within the window, locked until)
-        self._entries: "OrderedDict[str, Tuple[List[float], float]]" = OrderedDict()
+        self._entries: OrderedDict[str, Tuple[List[float], float]] = OrderedDict()
 
     def __len__(self) -> int:
         return len(self._entries)

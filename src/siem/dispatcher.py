@@ -250,7 +250,7 @@ class SiemForwarder:
             destinations.append(entry)
         return {"enabled": self.enabled, "running": True, "destinations": destinations}
 
-    def send_test(self) -> List["TestResult"]:
+    def send_test(self) -> List[TestResult]:
         """Sends the synthetic siem_test event to every configured
         destination -- whether or not siem.enabled is on -- straight away
         (no queue, no thread), in that destination's format. Returns one

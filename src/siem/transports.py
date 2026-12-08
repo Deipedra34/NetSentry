@@ -58,7 +58,7 @@ def resolve(
     thread.start()
     thread.join(timeout)
     if thread.is_alive():
-        raise socket.timeout(f"resolving {host} timed out")
+        raise TimeoutError(f"resolving {host} timed out")
     if "error" in outcome:
         raise outcome["error"]
     if not outcome.get("result"):

@@ -114,7 +114,7 @@ def _render(record: Dict[str, Any], settings: FormatSettings) -> bytes:
         f"{key}={cef_extension_value(value, MAX_DETAILS_LENGTH if key == 'msg' else 256)}"
         for key, value in _extension(record)
     )
-    return f"{header}|{extension}".encode("utf-8")
+    return f"{header}|{extension}".encode()
 
 
 def format_cef(

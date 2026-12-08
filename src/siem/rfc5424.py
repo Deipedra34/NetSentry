@@ -59,7 +59,7 @@ def _render(record: Dict[str, Any], settings: FormatSettings) -> bytes:
     # RFC 5424 6.4: a UTF-8 MSG starts with a BOM; plain ASCII needs none
     if not message.isascii():
         message = _BOM + message
-    return f"{header} {structured_data} {message}".encode("utf-8")
+    return f"{header} {structured_data} {message}".encode()
 
 
 def format_rfc5424(

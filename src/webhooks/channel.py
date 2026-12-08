@@ -48,7 +48,7 @@ class _WebhookTransport(Transport):
 
     kind = "webhook"
 
-    def __init__(self, channel: "WebhookChannel") -> None:
+    def __init__(self, channel: WebhookChannel) -> None:
         super().__init__(host="", port=443)
         self.channel = channel
 

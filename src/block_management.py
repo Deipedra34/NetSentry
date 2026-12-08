@@ -166,7 +166,7 @@ class ProtectedAddresses:
     gateways: FrozenSet[IPAddress] = field(default_factory=frozenset)
 
     @classmethod
-    def from_strings(cls, own: Iterable[str], gateways: Iterable[str]) -> "ProtectedAddresses":
+    def from_strings(cls, own: Iterable[str], gateways: Iterable[str]) -> ProtectedAddresses:
         return cls(_parse_addresses(own), _parse_addresses(gateways))
 
 
