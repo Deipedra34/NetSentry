@@ -48,3 +48,16 @@ warn_unused_configs = true
 # third-party packages that ship no type information
 module = ["scapy.*", "joblib.*", "maxminddb.*", "reportlab.*"]
 ignore_missing_imports = true
+
+[tool.bandit]
+# run as: bandit -c pyproject.toml -r src main.py scripts docker
+exclude_dirs = ["tests", ".venv", "venv"]
+# Reviewed and skipped project-wide:
+#   B104  "0.0.0.0" appears only in address comparisons; the dashboard binds
+#         to web.host from config.yaml, and no socket binds a literal
+#   B404, B603  auto_block.py runs fixed firewall commands as argument lists,
+#         never through a shell, with validated IPs
+#   B608  dynamic SQL in database.py only interpolates module constants
+#         (column lists, "?" placeholder lists, fixed WHERE fragments);
+#         every value is bound as a parameter
+skips = ["B104", "B404", "B603", "B608"]
