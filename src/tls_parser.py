@@ -159,7 +159,8 @@ def _ja3_from_client_hello(body: bytes) -> Optional[str]:
         "-".join(str(c) for c in curves),
         "-".join(str(p) for p in point_formats),
     )
-    return hashlib.md5(ja3_string.encode("ascii")).hexdigest()
+    # JA3 is defined as an MD5 fingerprint; it identifies, it doesn't protect
+    return hashlib.md5(ja3_string.encode("ascii"), usedforsecurity=False).hexdigest()
 
 
 def parse_certificate(payload: bytes) -> Optional[CertificateInfo]:
