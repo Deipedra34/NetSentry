@@ -1,0 +1,80 @@
+name: Bug report
+description: Something in NetSentry doesn't work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem. For a **security
+        vulnerability**, don't open an issue: report it privately instead
+        (see SECURITY.md).
+
+  - type: input
+    id: version
+    attributes:
+      label: NetSentry version
+      description: The output of `python main.py --version`.
+      placeholder: NetSentry 3.3.0
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: And the Python version for a native run.
+      placeholder: Ubuntu 24.04, Python 3.12
+    validations:
+      required: true
+
+  - type: dropdown
+    id: run-mode
+    attributes:
+      label: How NetSentry was run
+      options:
+        - Native (python main.py)
+        - Docker / Docker Compose
+        - Desktop app (desktop_app.py)
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Command line
+      description: The command you ran, with its flags.
+      render: shell
+      placeholder: sudo python main.py -i eth0 --web
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The actual behavior, and the steps to get there.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected to happen
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Relevant config.yaml excerpt
+      description: >
+        Only the sections that matter. REMOVE every secret first: webhook
+        URLs, bot tokens, API keys, SMTP and dashboard passwords.
+      render: yaml
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log output
+      description: >
+        From the console or netsentry.log. Check it for secrets and for
+        addresses you'd rather not share before posting.
+      render: text
