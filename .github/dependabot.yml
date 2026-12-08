@@ -1,0 +1,17 @@
+# Dependabot: weekly, grouped update pull requests (README.md "Development
+# and CI"). Minor and patch updates of each ecosystem arrive together in one
+# pull request; major updates come one by one so they get a proper look.
+version: 2
+updates:
+  # requirements.txt and requirements-dev.txt
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
