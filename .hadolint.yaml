@@ -1,0 +1,9 @@
+# Hadolint (Dockerfile linter) settings, used by CI and by running
+# `hadolint Dockerfile` locally.
+failure-threshold: warning
+ignored:
+  # Pinning apt package versions (libpcap0.8, tcpdump): Debian removes old
+  # versions from its archive as security updates land, so pinned versions
+  # would break the build within weeks. The base image tag
+  # (python:3.11-slim-bookworm) already fixes the Debian release.
+  - DL3008
