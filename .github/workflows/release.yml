@@ -175,3 +175,41 @@ jobs:
           subject-name: ${{ steps.image.outputs.name }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true
+
+  github-release:
+    name: Attach the artifacts to the GitHub release
+    needs: [verify, package, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # to create a draft release or upload files to an existing one
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      # The release notes are written by hand on GitHub. If a release for
+      # this tag exists (draft or published), only its files are added or
+      # replaced; its title and notes are never touched. Otherwise a DRAFT
+      # is created, for the maintainer to write up and publish.
+      - name: Attach to the release, or create a draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          ls -l dist
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
+            echo "Release ${TAG} exists: uploading the files, leaving its title and notes alone"
+            gh release upload "${TAG}" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            echo "No release for ${TAG} yet: creating a draft"
+            flags=(--draft --verify-tag --title "${TAG}"
+                   --notes "Release notes are on their way; see CHANGELOG.md for what changed.")
+            if [ "${PRERELEASE}" = "true" ]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "${TAG}" dist/* --repo "${GITHUB_REPOSITORY}" "${flags[@]}"
+          fi
