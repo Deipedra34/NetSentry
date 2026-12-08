@@ -1,0 +1,20 @@
+# Tool configuration for NetSentry's development checks. NetSentry isn't
+# installed as a package (dependencies live in requirements*.txt), so this
+# file only configures the tools; see README.md "Development and CI".
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = [".venv", "venv", "data", "captures", "reports", "logs", "certs"]
+
+[tool.ruff.lint]
+# pycodestyle errors and warnings, pyflakes, isort, bugbear, pyupgrade
+select = ["E", "W", "F", "I", "B", "UP"]
+# The code base consistently spells types the typing-module way (List,
+# Dict, Optional, Union). Rewriting every annotation to list / dict /
+# X | None would touch almost every file without changing behavior, so
+# those pyupgrade rules are left off on purpose.
+ignore = ["UP006", "UP007", "UP035", "UP045"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["src", "main", "tests"]
