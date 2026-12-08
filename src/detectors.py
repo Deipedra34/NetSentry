@@ -574,7 +574,7 @@ class TLSAnomalyDetector(Detector):
         return now - last_alert < self.cooldown
 
     def _check_ja3(self, packet: PacketInfo) -> Optional[Event]:
-        if not packet.src_ip or packet.tls_ja3.lower() not in self._ja3_blocklist:
+        if not packet.src_ip or not packet.tls_ja3 or packet.tls_ja3.lower() not in self._ja3_blocklist:
             return None
         if self._on_cooldown(packet.src_ip, packet.timestamp):
             return None
@@ -708,33 +708,36 @@ class MLAnomalyDetector(Detector):
         window closes, scores the resulting feature vector and alerts if it
         crosses `anomaly_score_threshold`. No-ops entirely if no model was
         loaded."""
-        if self._bundle is None:
+        bundle = self._bundle
+        if bundle is None:
             return []
 
         vector = self._windows.add_packet(packet)
-        if vector is None:
+        # add_packet only completes a window for packets with a source IP
+        source_ip = packet.src_ip
+        if vector is None or source_ip is None:
             return []
 
-        score = self._score(vector)
+        score = self._score(bundle, vector)
         if score >= self.anomaly_score_threshold:
             return []
 
-        last_alert = self._last_alert.get(packet.src_ip, float("-inf"))
+        last_alert = self._last_alert.get(source_ip, float("-inf"))
         if packet.timestamp - last_alert < self.cooldown:
             return []
 
-        self._last_alert[packet.src_ip] = packet.timestamp
-        details = self._describe(vector, score)
+        self._last_alert[source_ip] = packet.timestamp
+        details = self._describe(bundle, vector, score)
         return [
             Event(
                 event_type=self.name,
-                source_ip=packet.src_ip,
+                source_ip=source_ip,
                 details=details,
                 timestamp=to_datetime(packet.timestamp),
             )
         ]
 
-    def _score(self, vector: List[float]) -> float:
+    def _score(self, bundle: Dict[str, Any], vector: List[float]) -> float:
         """Scores one feature vector on a single "lower is more anomalous"
         scale, so one `anomaly_score_threshold` works for either algorithm:
 
@@ -745,8 +748,8 @@ class MLAnomalyDetector(Detector):
             convention via `1 - 2 * P(anomaly)` -- P(anomaly)=1 (the model is
             sure this is anomalous) becomes -1, P(anomaly)=0 becomes +1.
         """
-        model = self._bundle["model"]
-        algorithm = self._bundle.get("algorithm", self.algorithm)
+        model = bundle["model"]
+        algorithm = bundle.get("algorithm", self.algorithm)
         sample = [vector]
         if algorithm == "random_forest":
             classes = list(getattr(model, "classes_", [0, 1]))
@@ -755,14 +758,14 @@ class MLAnomalyDetector(Detector):
             return 1.0 - 2.0 * proba
         return float(model.decision_function(sample)[0])
 
-    def _describe(self, vector: List[float], score: float) -> str:
+    def _describe(self, bundle: Dict[str, Any], vector: List[float], score: float) -> str:
         """Human-readable details string: the score plus whichever raw
         features are most unusual against the training set's mean/std, when
         the loaded model bundle carries them (it does when trained via
         scripts/train_ml_model.py); otherwise just the raw feature values."""
-        names = self._bundle.get("feature_names") or ml_features.FEATURE_NAMES
-        mean = self._bundle.get("feature_mean")
-        std = self._bundle.get("feature_std")
+        names = bundle.get("feature_names") or ml_features.FEATURE_NAMES
+        mean = bundle.get("feature_mean")
+        std = bundle.get("feature_std")
         raw = ", ".join(f"{name}={value:.2f}" for name, value in zip(names, vector, strict=False))
 
         if mean and std and len(mean) == len(vector) and len(std) == len(vector):
@@ -1020,7 +1023,10 @@ class ICMPDetector(Detector):
     def _alert(self, packet: PacketInfo, event_type: str, details: str) -> List[Event]:
         """One event for packet.src_ip, unless that IP is still on cooldown
         for this event_type."""
-        key = (packet.src_ip, event_type)
+        source_ip = packet.src_ip
+        if not source_ip:  # process_packet only gets here for packets that have one
+            return []
+        key = (source_ip, event_type)
         now = packet.timestamp
         last_alert = self._last_alert.get(key, float("-inf"))
         if now - last_alert < self.cooldown:
@@ -1032,7 +1038,7 @@ class ICMPDetector(Detector):
         return [
             Event(
                 event_type=event_type,
-                source_ip=packet.src_ip,
+                source_ip=source_ip,
                 details=details,
                 timestamp=to_datetime(now),
             )
@@ -1479,10 +1485,14 @@ class BeaconingDetector(Detector):
         intervals for a regular beat."""
         if not self._is_candidate(packet):
             return []
+        # _is_candidate already turned away packets missing any of these
+        src_ip, dst_ip, dst_port = packet.src_ip, packet.dst_ip, packet.dst_port
+        if src_ip is None or dst_ip is None or dst_port is None:
+            return []
 
         now = packet.timestamp
         self._expire_idle(now)
-        key = (packet.src_ip, packet.dst_ip, packet.dst_port)
+        key = (src_ip, dst_ip, dst_port)
         track = self._touch(key)
         gap = now - track.last_seen
         track.last_seen = max(track.last_seen, now)
@@ -1525,7 +1535,7 @@ class BeaconingDetector(Detector):
         return [
             Event(
                 event_type=self.name,
-                source_ip=packet.src_ip,
+                source_ip=src_ip,
                 details=details,
                 timestamp=to_datetime(now),
                 # the likely C2 server -- what threat intel should look up
