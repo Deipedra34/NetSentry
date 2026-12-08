@@ -117,7 +117,10 @@ def test_429_retries_within_bounds_then_warns(caplog: pytest.LogCaptureFixture) 
         result = channel.deliver(channel.encode(_alert()))
     assert result.outcome == "rate_limited"
     assert len(post.calls) == 3 and waits == [30.0, 30.0]
-    assert "Slack notification to hooks.slack.com/...WXYZ failed: HTTP 429 (rate_limited) after 2 retries" in caplog.text
+    assert (
+        "Slack notification to hooks.slack.com/...WXYZ failed: HTTP 429 (rate_limited) after 2 retries"
+        in caplog.text
+    )
     # a rate limit is not a config error: the next alert is tried again
     channel.notify(_alert())
     assert len(post.calls) == 6

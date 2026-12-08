@@ -93,9 +93,18 @@ def test_sends_a_labeled_test_to_slack_and_teams(tmp_path: Path, capsys: pytest.
 @pytest.mark.parametrize(
     ("answer", "expected"),
     [
-        (FakeResponse(404, "no_service"), "[FAILED] Slack (hooks.slack.com/...WXYZ): rejected (HTTP 4xx): HTTP 404 (no_service)"),
-        (FakeResponse(403, "invalid_token"), "[FAILED] Slack (hooks.slack.com/...WXYZ): rejected (HTTP 4xx): HTTP 403 (invalid_token)"),
-        (requests.exceptions.ConnectTimeout(f"timed out {SLACK_URL}"), "[FAILED] Slack (hooks.slack.com/...WXYZ): failed: timed out"),
+        (
+            FakeResponse(404, "no_service"),
+            "[FAILED] Slack (hooks.slack.com/...WXYZ): rejected (HTTP 4xx): HTTP 404 (no_service)",
+        ),
+        (
+            FakeResponse(403, "invalid_token"),
+            "[FAILED] Slack (hooks.slack.com/...WXYZ): rejected (HTTP 4xx): HTTP 403 (invalid_token)",
+        ),
+        (
+            requests.exceptions.ConnectTimeout(f"timed out {SLACK_URL}"),
+            "[FAILED] Slack (hooks.slack.com/...WXYZ): failed: timed out",
+        ),
         (requests.exceptions.ConnectionError(f"Max retries exceeded with url: {SLACK_URL}"),
          "[FAILED] Slack (hooks.slack.com/...WXYZ): failed: could not connect"),
     ],
@@ -146,7 +155,9 @@ def test_the_existing_channels_are_tested_too(tmp_path: Path, capsys: pytest.Cap
         "telegram": {"enabled": True, "bot_token": "123456:telegramSecret", "chat_id": "42"},
     })
     with patch("src.notifications.urllib.request.urlopen",
-               side_effect=[None, OSError("<urlopen error https://api.telegram.org/bot123456:telegramSecret/x>")]) as urlopen:
+               side_effect=[
+                   None, OSError("<urlopen error https://api.telegram.org/bot123456:telegramSecret/x>")
+               ]) as urlopen:
         code, output = _run(config, MagicMock(), capsys)
     assert code == 1
     lines = _lines(output)

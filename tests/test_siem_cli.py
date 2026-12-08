@@ -107,7 +107,8 @@ def test_unverified_tls_is_flagged_in_the_result(tmp_path: Path, capsys: pytest.
     tls = Collector(context=pki.server_context())
     try:
         config = _write_config(tmp_path, [
-            {"name": "lab", "format": "cef", "transport": "tls", "host": "127.0.0.1", "port": tls.port, "verify": False},
+            {"name": "lab", "format": "cef", "transport": "tls", "host": "127.0.0.1", "port": tls.port,
+             "verify": False},
         ])
         assert main.main(["-c", str(config), "--siem-test"]) == 0
         assert tls.wait_for(lambda c: len(split_octet_counted(c.data)) == 1)

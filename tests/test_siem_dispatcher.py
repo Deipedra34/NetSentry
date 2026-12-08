@@ -60,7 +60,9 @@ def _dest(name: str, fmt: str = "json", **extra: Any) -> Dict[str, Any]:
     return entry
 
 
-def _memory_forwarder(config: Config, clock: FakeClock | None = None) -> tuple[SiemForwarder, Dict[str, MemoryTransport]]:
+def _memory_forwarder(
+    config: Config, clock: FakeClock | None = None
+) -> tuple[SiemForwarder, Dict[str, MemoryTransport]]:
     transports: Dict[str, MemoryTransport] = {}
 
     def factory(destination: SiemDestinationConfig) -> Transport:
@@ -161,7 +163,9 @@ def test_unverified_tls_logs_a_warning(caplog: pytest.LogCaptureFixture) -> None
 
 def test_verified_tls_logs_no_warning(caplog: pytest.LogCaptureFixture, tmp_path: Path) -> None:
     pki = make_pki(tmp_path)
-    config = _config([{"name": "tls", "format": "json", "transport": "tls", "host": "h.test", "ca_file": str(pki.ca_file)}])
+    config = _config(
+        [{"name": "tls", "format": "json", "transport": "tls", "host": "h.test", "ca_file": str(pki.ca_file)}]
+    )
     with caplog.at_level(logging.WARNING, logger="netsentry.siem"):
         SiemForwarder(config, start=False)
     assert "verification is OFF" not in caplog.text

@@ -197,7 +197,9 @@ def test_unblock_and_bulk_unblock(db: Database, tmp_path: Path) -> None:
     assert post(client, f"/api/blocks/{ids[0]}/unblock", {}).status_code == 200
     assert post(client, f"/api/blocks/{ids[0]}/unblock", {}).status_code == 404
     response = post(client, "/api/blocks/unblock", {"ids": [ids[1], ids[2], 999]})
-    assert [(r["id"], r["ok"]) for r in response.get_json()["results"]] == [(ids[1], True), (ids[2], True), (999, False)]
+    assert [(r["id"], r["ok"]) for r in response.get_json()["results"]] == [
+        (ids[1], True), (ids[2], True), (999, False)
+    ]
     assert db.get_blocked_ips() == []
     assert db.count_block_history() == 3
 

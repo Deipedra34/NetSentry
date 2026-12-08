@@ -48,7 +48,9 @@ def test_manual_block_survives_a_restart_and_can_be_unblocked(tmp_path: Path) ->
             assert db.get_blocked_ips() == []
             assert db.get_block_history()[0].removed_by == "bob"
     # the rule was removed by the name stored with the block
-    assert run.call_args.args[0] == ["netsh", "advfirewall", "firewall", "delete", "rule", "name=NetSentry_Block_45.33.12.7"]
+    assert run.call_args.args[0] == [
+        "netsh", "advfirewall", "firewall", "delete", "rule", "name=NetSentry_Block_45.33.12.7"
+    ]
 
 
 def test_reblocking_after_a_restart_does_not_duplicate(tmp_path: Path) -> None:

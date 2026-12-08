@@ -102,7 +102,10 @@ def test_gives_up_after_the_retries(caplog: pytest.LogCaptureFixture) -> None:
         result = channel.send_test(_alert())
     assert result.outcome == "server_error" and len(post.calls) == 3
     assert waits == [1.0, 2.0]
-    assert "Teams notification to prod-12.westus.logic.azure.com/...voke failed: HTTP 502 after 2 retries" in caplog.text
+    assert (
+        "Teams notification to prod-12.westus.logic.azure.com/...voke failed: HTTP 502 after 2 retries"
+        in caplog.text
+    )
     assert channel.config_error is None
 
 

@@ -24,7 +24,9 @@ from tests.auth_helpers import FakeClock
 NOW = datetime.fromtimestamp(FakeClock().now, timezone.utc)
 
 
-def make_manager(db: Database, dry_run: bool = True, clock: FakeClock | None = None, **settings: object) -> BlockManager:
+def make_manager(
+    db: Database, dry_run: bool = True, clock: FakeClock | None = None, **settings: object
+) -> BlockManager:
     config = Config()
     config.auto_block.dry_run = dry_run
     config.whitelist = ["45.33.7.0/24"]
@@ -68,7 +70,9 @@ def test_live_block_runs_the_command_as_an_argument_list(in_memory_db: Database,
     assert "shell" not in firewall.call_args.kwargs
     assert result.applied is True
     (block,) = in_memory_db.get_blocked_ips()
-    assert (block.rule_identifier, block.dry_run, block.event_type) == ("NetSentry_Block_45.33.12.0/24", False, "MANUAL")
+    assert (block.rule_identifier, block.dry_run, block.event_type) == (
+        "NetSentry_Block_45.33.12.0/24", False, "MANUAL"
+    )
 
 
 def test_windows_block_uses_netsh(in_memory_db: Database) -> None:
@@ -94,7 +98,9 @@ def test_default_and_permanent_durations(in_memory_db: Database, firewall: Magic
         ({}, True, "invalid_duration"),
     ],
 )
-def test_duration_limits(in_memory_db: Database, firewall: MagicMock, settings: dict, minutes: object, rule: str) -> None:
+def test_duration_limits(
+    in_memory_db: Database, firewall: MagicMock, settings: dict, minutes: object, rule: str
+) -> None:
     with pytest.raises(BlockRefused) as excinfo:
         make_manager(in_memory_db, **settings).block("45.33.12.7", minutes)  # type: ignore[arg-type]
     assert excinfo.value.rule == rule
@@ -157,7 +163,9 @@ def test_safety_rules_apply(in_memory_db: Database, firewall: MagicMock) -> None
     assert in_memory_db.get_blocked_ips() == []
 
 
-def test_injection_in_target_or_reason_never_reaches_the_firewall_command(in_memory_db: Database, firewall: MagicMock) -> None:
+def test_injection_in_target_or_reason_never_reaches_the_firewall_command(
+    in_memory_db: Database, firewall: MagicMock
+) -> None:
     manager = make_manager(in_memory_db, dry_run=False)
     with pytest.raises(BlockRefused):
         manager.block("45.33.12.7; iptables -F")
@@ -169,7 +177,9 @@ def test_injection_in_target_or_reason_never_reaches_the_firewall_command(in_mem
     assert in_memory_db.get_blocked_ips()[0].reason == 'x"; rm -rf / ; echo " -j ACCEPT'
 
 
-def test_firewall_failure_on_block_records_nothing_and_reports_the_error(in_memory_db: Database, firewall: MagicMock) -> None:
+def test_firewall_failure_on_block_records_nothing_and_reports_the_error(
+    in_memory_db: Database, firewall: MagicMock
+) -> None:
     firewall.side_effect = PermissionError("you must be root")
     with pytest.raises(BlockFailed, match="you must be root"):
         make_manager(in_memory_db, dry_run=False).block("45.33.12.7", 15, actor="alice")
@@ -199,7 +209,9 @@ def test_block_then_unblock_round_trip(in_memory_db: Database, firewall: MagicMo
     assert result.applied is True
     assert in_memory_db.get_blocked_ips() == []
     (entry,) = in_memory_db.get_block_history()
-    assert (entry.source_ip, entry.outcome, entry.removed_by, entry.created_by) == ("45.33.12.7", "unblocked", "bob", "alice")
+    assert (entry.source_ip, entry.outcome, entry.removed_by, entry.created_by) == (
+        "45.33.12.7", "unblocked", "bob", "alice"
+    )
 
 
 def test_unblocking_an_automatic_block_uses_its_stored_rule(in_memory_db: Database) -> None:

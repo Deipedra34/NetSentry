@@ -120,7 +120,9 @@ def test_block_history_records_lifted_blocks(in_memory_db: Database) -> None:
     entry = in_memory_db.add_block_history(block, "unblocked", "bob", removed_at=T0 + timedelta(minutes=5))
     (stored,) = in_memory_db.get_block_history()
     assert stored == entry
-    assert (stored.source_ip, stored.source, stored.reason, stored.created_by) == ("45.33.1.1", "manual", "scanner", "alice")
+    assert (stored.source_ip, stored.source, stored.reason, stored.created_by) == (
+        "45.33.1.1", "manual", "scanner", "alice"
+    )
     assert (stored.outcome, stored.removed_by) == ("unblocked", "bob")
     assert stored.to_dict()["removed_at"] == (T0 + timedelta(minutes=5)).isoformat()
 

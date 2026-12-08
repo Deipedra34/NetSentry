@@ -77,7 +77,10 @@ def test_normal_small_traffic_does_not_alert() -> None:
     for i in range(200):
         t = 1000.0 + i
         packets.append(pkt(t, size=1400))
-        packets += [pkt(t + 0.1 + j * 0.01, src_ip=DST, dst_ip=HOST, size=1400, src_port=443, dst_port=50000) for j in range(10)]
+        packets += [
+            pkt(t + 0.1 + j * 0.01, src_ip=DST, dst_ip=HOST, size=1400, src_port=443, dst_port=50000)
+            for j in range(10)
+        ]
     assert run(detector, packets) == []
 
 

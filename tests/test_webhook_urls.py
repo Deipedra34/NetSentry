@@ -145,7 +145,9 @@ def test_custom_host_never_allows_internal_targets() -> None:
 
 def test_custom_public_ip_literal_is_allowed_without_resolving() -> None:
     resolver = _resolver()
-    checked = validate_webhook_url("https://93.184.216.34/hooks/x", SLACK_HOSTS, allow_custom_host=True, resolver=resolver)
+    checked = validate_webhook_url(
+        "https://93.184.216.34/hooks/x", SLACK_HOSTS, allow_custom_host=True, resolver=resolver
+    )
     assert checked.custom_host is True
     assert resolver.calls == []  # type: ignore[attr-defined]
 

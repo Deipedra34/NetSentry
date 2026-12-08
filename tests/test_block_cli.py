@@ -75,7 +75,9 @@ def test_live_firewall_failure_mentions_privileges(config_file: Path, capsys: py
         assert db.get_blocked_ips() == []
 
 
-@pytest.mark.parametrize("target, rule", [("10.0.0.1", "private"), ("127.0.0.1", "loopback"), ("45.33.12.7; reboot", "invalid")])
+@pytest.mark.parametrize(
+    "target, rule", [("10.0.0.1", "private"), ("127.0.0.1", "loopback"), ("45.33.12.7; reboot", "invalid")]
+)
 def test_refused_block(config_file: Path, capsys: pytest.CaptureFixture[str], target: str, rule: str) -> None:
     with patch("src.auto_block.subprocess.run") as subprocess_run:
         assert run(config_file, "--block", target) == 1

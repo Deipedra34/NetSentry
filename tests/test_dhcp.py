@@ -230,7 +230,9 @@ def test_non_dhcp_packets_are_ignored() -> None:
     packets = []
     for i in range(20):
         packets.append(make_packet(timestamp=1.0 + i, src_ip=f"10.0.0.{i}", protocol="TCP", dst_port=67))
-        packets.append(make_packet(timestamp=1.0 + i, src_ip=f"10.0.0.{i}", protocol="UDP", tcp_flags=None, dst_port=53))
+        packets.append(
+            make_packet(timestamp=1.0 + i, src_ip=f"10.0.0.{i}", protocol="UDP", tcp_flags=None, dst_port=53)
+        )
         packets.append(make_packet(timestamp=1.0 + i, protocol="ARP", is_arp=True, src_mac=mac(i)))
     assert run(detector, packets) == []
 
@@ -339,6 +341,10 @@ def test_non_dhcp_udp_leaves_dhcp_fields_empty() -> None:
 
     from src.sniffer import parse_packet
 
-    info = parse_packet(Ether(src=ATTACKER_MAC, dst="ff:ff:ff:ff:ff:ff") / IP(src="10.0.0.1", dst="10.0.0.2") / UDP(sport=5000, dport=53))
+    info = parse_packet(
+        Ether(src=ATTACKER_MAC, dst="ff:ff:ff:ff:ff:ff")
+        / IP(src="10.0.0.1", dst="10.0.0.2")
+        / UDP(sport=5000, dport=53)
+    )
     assert info is not None
     assert (info.dhcp_message_type, info.dhcp_chaddr, info.dhcp_server_id) == (None, None, None)

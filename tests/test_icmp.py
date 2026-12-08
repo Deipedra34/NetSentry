@@ -160,7 +160,9 @@ def test_private_source_ips_are_detected() -> None:
     detector = ICMPDetector(sweep_max_hosts=5)
     events = []
     for i in range(5):
-        events += detector.process_packet(make_ping(timestamp=1.0 + i, src_ip="192.168.1.50", dst_ip=f"192.168.1.{i + 1}"))
+        events += detector.process_packet(
+            make_ping(timestamp=1.0 + i, src_ip="192.168.1.50", dst_ip=f"192.168.1.{i + 1}")
+        )
     assert [e.source_ip for e in events] == ["192.168.1.50"]
 
 
@@ -175,5 +177,7 @@ def test_tracked_sources_and_hosts_are_capped() -> None:
     assert len(detector._hosts_by_ip) <= 100
     # ...and one source pinging a huge number of hosts
     for i in range(1000):
-        detector.process_packet(make_ping(timestamp=2.0 + i * 0.001, src_ip="10.9.9.9", dst_ip=f"172.16.{i // 250}.{i % 250}"))
+        detector.process_packet(
+            make_ping(timestamp=2.0 + i * 0.001, src_ip="10.9.9.9", dst_ip=f"172.16.{i // 250}.{i % 250}")
+        )
     assert len(detector._hosts_by_ip["10.9.9.9"]) <= 50
