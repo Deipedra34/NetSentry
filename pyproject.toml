@@ -33,3 +33,18 @@ exclude_also = [
     "if __name__ == .__main__.:",
     "if TYPE_CHECKING:",
 ]
+
+[tool.mypy]
+# Gradual: the application code (src/ and main.py) is checked, with
+# mypy's default leniency for functions that have no annotations at all
+# (check_untyped_defs is off). Tighten one setting at a time from here.
+python_version = "3.10"
+files = ["src", "main.py"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+# third-party packages that ship no type information
+module = ["scapy.*", "joblib.*", "maxminddb.*", "reportlab.*"]
+ignore_missing_imports = true
