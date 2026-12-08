@@ -68,3 +68,30 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Run the full test suite
         run: python -m pytest -q
+
+  package:
+    name: Source archives
+    needs: [verify, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # exactly the tracked files of the tagged commit, nothing from the runner
+      - name: Package the tagged source
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          mkdir dist
+          git archive --format=tar.gz --prefix="netsentry-${VERSION}/" \
+            --output="dist/netsentry-${VERSION}.tar.gz" HEAD
+          git archive --format=zip --prefix="netsentry-${VERSION}/" \
+            --output="dist/netsentry-${VERSION}.zip" HEAD
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-archives
+          path: dist/
+          if-no-files-found: error
