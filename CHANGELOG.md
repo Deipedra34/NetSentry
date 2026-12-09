@@ -28,11 +28,16 @@ dates; the entries are taken from the commit history of each tag.
   the same checks CI runs, and `scripts/check_version.py`.
 - Issue forms, a pull request template, CODEOWNERS, a security policy and
   this changelog.
+- Failing tests are reported as annotations on GitHub Actions runs.
 
 ### Changed
 
 - `requirements-dev.txt` adds pinned versions of ruff, mypy, bandit,
-  pip-audit, pre-commit and type stubs.
+  pip-audit, pre-commit and type stubs. pre-commit is installed on
+  Python 3.11 and newer only, since it no longer supports 3.10.
+- The test suite passes on Linux and macOS as well as Windows: the
+  blocking tests no longer depend on the host's firewall support, and the
+  test syslog collector stops listening when it's stopped on Linux too.
 - Lint and type-checking clean-ups across the code base, with no change in
   behavior.
 
