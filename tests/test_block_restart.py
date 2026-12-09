@@ -18,6 +18,9 @@ from src.config import Config
 from src.database import AuditEntry, BlockedIP, Database
 from tests.auth_helpers import FakeClock
 
+# act as on a system with firewall support (the firewall_os fixture)
+pytestmark = pytest.mark.usefixtures("firewall_os")
+
 
 def manager(db: Database, dry_run: bool = False, clock: FakeClock | None = None) -> BlockManager:
     config = Config()

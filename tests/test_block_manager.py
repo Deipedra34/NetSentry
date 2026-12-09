@@ -21,6 +21,9 @@ from src.config import Config
 from src.database import BlockedIP, Database
 from tests.auth_helpers import FakeClock
 
+# act as on a system with firewall support (the firewall_os fixture)
+pytestmark = pytest.mark.usefixtures("firewall_os")
+
 NOW = datetime.fromtimestamp(FakeClock().now, timezone.utc)
 
 

@@ -18,6 +18,9 @@ from src.auto_block import (
 from src.config import Config
 from src.database import BlockedIP, Database, Event
 
+# act as on a system with firewall support (the firewall_os fixture)
+pytestmark = pytest.mark.usefixtures("firewall_os")
+
 
 def _make_event(event_type: str = "SYN_FLOOD", source_ip: str = "45.33.12.9") -> Event:
     return Event(

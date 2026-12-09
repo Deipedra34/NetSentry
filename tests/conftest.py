@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Any, Iterator, Optional
+from unittest.mock import patch
 
 import pytest
 
@@ -64,6 +65,16 @@ def in_memory_db() -> Iterator[Database]:
     db = Database(":memory:")
     yield db
     db.close()
+
+
+@pytest.fixture()
+def firewall_os() -> Iterator[None]:
+    """Act as on Linux, one of the two systems NetSentry builds firewall
+    commands for, so a blocking test gets the same result on macOS (where
+    blocking isn't supported) as on Linux and Windows. A test that patches
+    platform.system itself still decides."""
+    with patch("src.auto_block.platform.system", return_value="Linux"):
+        yield
 
 
 # GitHub Actions turns "::error ...::" lines into annotations, shown on the run

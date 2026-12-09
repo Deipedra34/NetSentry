@@ -14,6 +14,9 @@ import main
 from src.block_management import ProtectedAddresses
 from src.database import Database
 
+# act as on a system with firewall support (the firewall_os fixture)
+pytestmark = pytest.mark.usefixtures("firewall_os")
+
 
 @pytest.fixture()
 def config_file(tmp_path: Path) -> Path:

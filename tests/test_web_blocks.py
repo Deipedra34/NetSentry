@@ -20,6 +20,9 @@ from src.database import BlockedIP, Database
 from src.web import create_app
 from tests.auth_helpers import FakeClock, add_user, auth_config, csrf_from_session, login
 
+# act as on a system with firewall support (the firewall_os fixture)
+pytestmark = pytest.mark.usefixtures("firewall_os")
+
 
 def manager_for(db: Database, dry_run: bool = True, **settings: Any) -> BlockManager:
     config = Config()
