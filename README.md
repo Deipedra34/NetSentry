@@ -2979,7 +2979,7 @@ cd NetSentry
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-pre-commit install               # optional: run ruff and the hygiene checks on every commit
+pre-commit install               # optional (Python 3.11+): ruff and the hygiene checks on every commit
 ```
 
 `requirements-dev.txt` adds the test, lint, type-checking and security

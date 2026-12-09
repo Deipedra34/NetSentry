@@ -37,7 +37,7 @@ Run the same checks locally before pushing:
 ```bash
 make check            # lint, typecheck, security and test
 make coverage         # the tests with the coverage threshold
-pre-commit install    # optional: ruff and hygiene hooks on every commit
+pre-commit install    # optional (Python 3.11+): ruff and hygiene hooks on every commit
 ```
 
 Without `make`, the README's "Development and CI" section lists the
