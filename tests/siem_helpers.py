@@ -112,6 +112,14 @@ class Collector:
             conn.close()
 
     def stop(self) -> None:
+        # On Linux close() alone leaves the port listening while the accept
+        # thread is still blocked in accept(); shutdown() wakes it and stops
+        # the listening. Where shutdown() of a listening socket is an error
+        # (Windows), close() is enough.
+        try:
+            self._listener.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
         self._listener.close()
         self.drop_connections()
 
