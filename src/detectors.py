@@ -1653,7 +1653,7 @@ class BeaconingDetector(Detector):
             del self._last_alert[next(iter(self._last_alert))]
         self._last_alert[key] = now
         details = (
-            f"Beaconing: {packet.src_ip} -> {packet.dst_ip}:{packet.dst_port} every "
+            f"Beaconing: {packet.src_ip} -> {format_endpoint(packet.dst_ip, packet.dst_port)} every "
             f"~{median:.0f}s (jitter {jitter:.0%}, {len(events)} connections over "
             f"{_format_span(events[-1] - events[0])}); median interval {median:.1f}s, "
             f"mean {mean:.1f}s, threshold {self.max_jitter_ratio:.0%}"

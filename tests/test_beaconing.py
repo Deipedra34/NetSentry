@@ -368,3 +368,34 @@ def test_public_source_follows_the_normal_auto_block_rules(in_memory_db: Databas
             engine.handle_packet(packet)
     mock_run.assert_called_once()
     assert "45.33.50.1" in mock_run.call_args[0][0]
+
+
+# --- IPv6 ---------------------------------------------------------------
+
+
+def test_ipv6_beacon_alerts_with_bracketed_destination() -> None:
+    from src.detectors import BeaconingDetector
+    from tests.conftest import make_packet as packet
+
+    detector = BeaconingDetector(min_connections=12, evaluate_every_seconds=0)
+    events = []
+    for i in range(14):
+        events += detector.process_packet(
+            packet(timestamp=1000.0 + i * 60.0, src_ip="fd00::5", dst_ip="2606:4700::66", dst_port=8443, tcp_flags="S")
+        )
+    assert len(events) == 1
+    assert "fd00::5 -> [2606:4700::66]:8443" in events[0].details
+    assert events[0].destination_ip == "2606:4700::66"
+
+
+def test_ipv6_internal_to_internal_is_skipped() -> None:
+    from src.detectors import BeaconingDetector
+    from tests.conftest import make_packet as packet
+
+    detector = BeaconingDetector(min_connections=12, evaluate_every_seconds=0)
+    events = []
+    for i in range(14):
+        events += detector.process_packet(
+            packet(timestamp=1000.0 + i * 60.0, src_ip="fd00::5", dst_ip="fe80::9", dst_port=8443, tcp_flags="S")
+        )
+    assert events == []
