@@ -7,6 +7,54 @@ dates; the entries are taken from the commit history of each tag.
 
 ## [Unreleased]
 
+## [3.4.0] - 2026-12-11
+
+### Added
+
+- IPv6 support across capture, detection, enrichment, blocking and output,
+  configured in the new `ipv6` section of `config.yaml`. The default capture
+  filter is now `ip or ip6 or arp`; `ipv6.enabled: false` restores the
+  IPv4-only filter.
+- IPv6 parsing in the sniffer: extension header chains (bounded to 8
+  headers and 1024 bytes), fragments, hop limit, flow label, ICMPv6,
+  Neighbor Discovery, Router Advertisements and DHCPv6.
+- IPv6 prefix aggregation (`ipv6.aggregate_prefix_length`, default /64) for
+  port scan, SYN flood, traffic anomaly, brute force, ICMP, DNS query rate
+  and ML anomaly detection; events name the prefix and its most active
+  address.
+- ICMPv6 echo requests count for ping sweep and ICMP flood detection.
+- Three new detectors with critical, `high` event types: `NDP_SPOOF`
+  (Neighbor Discovery spoofing), `ROGUE_RA` and `RA_FLOOD` (rogue and
+  flooded Router Advertisements) and `ROGUE_DHCPV6_SERVER`. They only see
+  attacks on the local segment.
+- `ipv6.block_prefix` to auto-block a source's aggregation prefix (only /48
+  or longer) instead of the single address.
+- `src/addresses.py`, one shared helper for address parsing, canonical
+  form, classification, private checks, prefixes and network matching.
+- `docs/ipv6-audit.md`, the audit of every place the code assumed IPv4.
+
+### Changed
+
+- Whitelists and detector ignore lists accept IPv4 and IPv6 entries mixed,
+  and an entry only matches its own family.
+- Automatic blocking applies the manual blocks' never-block rules to IPv6
+  sources and prefixes: loopback, unspecified, multicast, link-local, unique
+  local and other non-public addresses, this machine's own addresses and
+  gateway, and whitelisted addresses are never blocked.
+- Event source addresses are stored and queried in canonical form.
+- PCAP export file names write IPv6 colons as dashes, so they are valid on
+  Windows.
+- The dashboard and the Blocked IPs page wrap long addresses and show the
+  full value on hover; the new event types have their own colors.
+- Port scan, SYN flood, DNS tunnel and ML anomaly detection now cap the
+  sources they track (10,000, least recently active dropped first), like
+  the other detectors already did.
+
+### Fixed
+
+- GeoIP and threat intel lookups use the canonical address form, and the
+  VirusTotal lookup URL-encodes the address.
+
 ## [3.3.0] - 2026-12-09
 
 ### Added
@@ -258,7 +306,8 @@ dates; the entries are taken from the commit history of each tag.
   ARP spoofing, SYN flood and traffic anomaly detectors, SQLite event
   storage, the web dashboard, and a native desktop app launcher.
 
-[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.3.0...HEAD
+[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.4.0...HEAD
+[3.4.0]: https://github.com/Deipedra34/NetSentry/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/Deipedra34/NetSentry/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/Deipedra34/NetSentry/compare/v3.1.0...v3.2.0
 [3.1.0]: https://github.com/Deipedra34/NetSentry/compare/v3.0.0...v3.1.0
