@@ -200,3 +200,37 @@ def test_output_dir_is_created_if_missing(tmp_path: Path) -> None:
 
     assert output_dir.is_dir()
     assert len(list(output_dir.glob("*.pcap"))) == 1
+
+
+# --- IPv6 ---------------------------------------------------------------
+
+
+def _ipv6_info(timestamp: float, src_ip: str) -> PacketInfo:
+    from scapy.layers.inet6 import IPv6
+
+    return PacketInfo(
+        timestamp=timestamp, src_ip=src_ip, dst_ip="2a00:1450::1", protocol="TCP", src_port=1234, dst_port=80,
+        tcp_flags="S", ip_version=6, raw_packet=IPv6(src=src_ip, dst="2a00:1450::1") / TCP(dport=80, flags="S"),
+    )
+
+
+def test_ipv6_export_file_name_has_no_colons(tmp_path: Path) -> None:
+    exporter = PcapExporter(_make_config(tmp_path))
+    packet = _ipv6_info(1000.0, "2606:4700::1")
+    exporter.add_packet(packet)
+    exporter.export(_make_event(source_ip="2606:4700::1", timestamp=1000.0), packet)
+    files = list(tmp_path.glob("*.pcap"))
+    assert len(files) == 1
+    assert files[0].name.startswith("SYN_FLOOD_2606-4700--1_")
+    assert ":" not in files[0].name
+    assert len(rdpcap(str(files[0]))) == 1
+
+
+def test_different_ipv6_addresses_get_different_files(tmp_path: Path) -> None:
+    exporter = PcapExporter(_make_config(tmp_path))
+    for src in ("2606:4700::1", "2606:4700:1::"):
+        packet = _ipv6_info(1000.0, src)
+        exporter.add_packet(packet)
+        exporter.export(_make_event(source_ip=src, timestamp=1000.0), packet)
+    names = sorted(path.name.split("_")[2] for path in tmp_path.glob("*.pcap"))
+    assert names == ["2606-4700--1", "2606-4700-1--"]

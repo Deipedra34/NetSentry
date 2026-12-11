@@ -22,6 +22,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Tuple
 
+from src.addresses import filename_safe
 from src.config import Config
 from src.database import Event
 from src.notifications import CRITICAL_EVENT_TYPES
@@ -127,7 +128,9 @@ class PcapExporter:
 
         filename = "{}_{}_{}.pcap".format(
             _sanitize(event.event_type),
-            _sanitize(event.source_ip),
+            # filename_safe turns each ":" of an IPv6 address into "-", one
+            # for one, so different addresses never share a file name
+            _sanitize(filename_safe(event.source_ip)),
             event.timestamp.strftime("%Y%m%dT%H%M%S"),
         )
         base_path = output_dir / filename
