@@ -34,7 +34,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional
 
-from src.addresses import IPNetwork, in_networks, parse_networks
+from src.addresses import IPNetwork, in_networks, is_private_address, parse_networks
 from src.config import Config
 from src.database import BlockedIP, Database, Event
 from src.notifications import EVENT_SEVERITY, SEVERITY_LEVELS
@@ -130,15 +130,12 @@ def _parse_whitelist(entries: List[str]) -> List[IPNetwork]:
 
 
 def _is_private_or_local(ip_str: str) -> bool:
-    """True for loopback/RFC1918/link-local addresses -- these never get
+    """True for loopback/RFC1918/link-local addresses, and for IPv6 also
+    unique local, multicast and unspecified ones -- these never get
     blocked, even if an event somehow names one as its source (unparseable
     input is treated as private too, so we fail closed rather than acting on
-    garbage)."""
-    try:
-        addr = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return True
-    return addr.is_loopback or addr.is_private or addr.is_link_local
+    garbage). The shared definition from src/addresses.py."""
+    return is_private_address(ip_str)
 
 
 class AutoBlocker:
