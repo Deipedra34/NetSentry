@@ -14,6 +14,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from src import tls_parser
+from src.addresses import canonical
 from src.packet_info import PacketInfo
 
 logger = logging.getLogger("netsentry.sniffer")
@@ -62,13 +63,253 @@ def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
     info.dhcp_server_id = server_id
 
 
+def _parse_tcp(tcp: Any, info: PacketInfo) -> None:
+    """Fills info's TCP fields (and the TLS handshake fields, when the
+    segment carries a ClientHello or Certificate) from a Scapy TCP layer."""
+    info.protocol = "TCP"
+    info.src_port = int(tcp.sport)
+    info.dst_port = int(tcp.dport)
+    info.tcp_flags = str(tcp.flags)
+
+    # Cheap pre-check (TLS record content type is always the first
+    # byte) so plain TCP traffic doesn't pay for handshake parsing.
+    payload = bytes(tcp.payload)
+    if payload[:1] == b"\x16":
+        info.tls_ja3 = tls_parser.parse_client_hello(payload)
+        if info.tls_ja3 is None:
+            cert_info = tls_parser.parse_certificate(payload)
+            if cert_info is not None:
+                info.tls_cert_subject = cert_info.subject
+                info.tls_cert_issuer = cert_info.issuer
+                info.tls_cert_not_before = cert_info.not_before
+                info.tls_cert_not_after = cert_info.not_after
+
+
+def _parse_dns(packet: Any, info: PacketInfo) -> None:
+    """Pulls the queried name/type out of DNS *queries* (qr == 0) so the
+    DNS tunnel detector can inspect them without re-parsing raw packets."""
+    from scapy.layers.dns import DNS, dnsqtypes
+
+    if DNS not in packet:
+        return
+    dns = packet[DNS]
+    question = dns.qd
+    # dns.qd is a list on modern Scapy, a chained packet on older ones
+    if isinstance(question, list):
+        question = question[0] if question else None
+    if int(getattr(dns, "qr", 0) or 0) == 0 and question is not None:
+        qname = getattr(question, "qname", b"") or b""
+        if isinstance(qname, bytes):
+            qname = qname.decode("utf-8", "replace")
+        info.dns_qname = qname.rstrip(".") or None
+        info.dns_qtype = dnsqtypes.get(int(question.qtype), str(question.qtype))
+
+
+# IPv6 extension headers are walked one by one to find the upper-layer
+# protocol. A crafted packet can chain them endlessly, so the walk stops
+# (and the packet is skipped) past this many headers or this many bytes.
+MAX_IPV6_EXTENSION_HEADERS = 8
+MAX_IPV6_EXTENSION_BYTES = 1024
+# extension header protocol numbers -> the short names PacketInfo lists
+_IPV6_EXTENSION_HEADERS = {
+    0: "hop-by-hop",
+    43: "routing",
+    44: "fragment",
+    50: "esp",
+    51: "auth",
+    60: "destination-options",
+    135: "mobility",
+    139: "hip",
+    140: "shim6",
+}
+_ICMPV6 = 58
+# ICMPv6 Neighbor Discovery message types
+ICMPV6_ECHO_REQUEST = 128
+ICMPV6_ROUTER_ADVERTISEMENT = 134
+ICMPV6_NEIGHBOR_SOLICITATION = 135
+ICMPV6_NEIGHBOR_ADVERTISEMENT = 136
+_DHCPV6_PORTS = {546, 547}
+DHCPV6_MESSAGE_TYPES = {
+    1: "SOLICIT",
+    2: "ADVERTISE",
+    3: "REQUEST",
+    4: "CONFIRM",
+    5: "RENEW",
+    6: "REBIND",
+    7: "REPLY",
+    8: "RELEASE",
+    9: "DECLINE",
+    10: "RECONFIGURE",
+    11: "INFORMATION-REQUEST",
+    12: "RELAY-FORW",
+    13: "RELAY-REPL",
+}
+_DHCPV6_OPTION_SERVER_ID = 2
+# a DUID is at most 128 bytes (RFC 8415 11.1)
+_MAX_DUID_BYTES = 130
+
+
+def _extension_header_length(header: Any, protocol: int) -> int:
+    """Bytes one extension header takes: 8 for a fragment header, (len + 2)
+    * 4 for an authentication header, (len + 1) * 8 for the rest."""
+    if protocol == 44:
+        return 8
+    length = int(getattr(header, "len", 0) or 0)
+    if protocol == 51:
+        return (length + 2) * 4
+    return (length + 1) * 8
+
+
+def _parse_dhcpv6(payload: bytes, info: PacketInfo) -> None:
+    """Fills info's dhcpv6_* fields from a UDP payload on port 546/547:
+    the message type (first byte) and the server identifier option, read
+    with bounds checks so a truncated or garbled message just leaves the
+    fields None. Relay messages carry no server identifier at this level."""
+    if not payload:
+        return
+    message_type = DHCPV6_MESSAGE_TYPES.get(payload[0])
+    if message_type is None:
+        logger.debug("Skipping DHCPv6 packet with unknown message type %d", payload[0])
+        return
+    info.dhcpv6_message_type = message_type
+    if message_type in ("RELAY-FORW", "RELAY-REPL"):
+        return
+    offset = 4  # message type + transaction ID
+    while offset + 4 <= len(payload):
+        code = int.from_bytes(payload[offset:offset + 2], "big")
+        length = int.from_bytes(payload[offset + 2:offset + 4], "big")
+        value = payload[offset + 4:offset + 4 + length]
+        if len(value) < length:
+            logger.debug("Skipping truncated DHCPv6 option %d", code)
+            return
+        if code == _DHCPV6_OPTION_SERVER_ID and 0 < length <= _MAX_DUID_BYTES:
+            info.dhcpv6_server_id = value.hex()
+            return
+        offset += 4 + length
+
+
+def _parse_ndp(icmp: Any, info: PacketInfo) -> None:
+    """Fills info's ndp_* / ra_* fields from a Neighbor Solicitation,
+    Neighbor Advertisement or Router Advertisement layer and its options.
+    Options are matched by class: Scapy's attribute lookup falls through to
+    later layers, so getattr on the wrong option would read another one."""
+    from scapy.layers.inet6 import (
+        ICMPv6ND_NA,
+        ICMPv6ND_NS,
+        ICMPv6ND_RA,
+        ICMPv6NDOptDstLLAddr,
+        ICMPv6NDOptPrefixInfo,
+        ICMPv6NDOptSrcLLAddr,
+    )
+
+    if isinstance(icmp, (ICMPv6ND_NS, ICMPv6ND_NA)):
+        info.ndp_target = canonical(icmp.tgt)
+    if isinstance(icmp, ICMPv6ND_NA):
+        info.ndp_override = bool(icmp.O)
+        info.ndp_solicited = bool(icmp.S)
+    if isinstance(icmp, ICMPv6ND_RA):
+        info.ra_router_lifetime = int(icmp.routerlifetime)
+        info.ra_managed = bool(icmp.M)
+        info.ra_other = bool(icmp.O)
+
+    prefixes: List[str] = []
+    option = icmp.payload
+    for _ in range(64):  # a frame can't hold more options than this
+        if option is None or not option.fields_desc:
+            break
+        if isinstance(option, (ICMPv6NDOptSrcLLAddr, ICMPv6NDOptDstLLAddr)) and info.ndp_lladdr is None:
+            info.ndp_lladdr = str(option.lladdr).lower()
+        elif isinstance(option, ICMPv6NDOptPrefixInfo):
+            prefix = canonical(option.prefix)
+            length = int(option.prefixlen)
+            if prefix is not None and 0 <= length <= 128:
+                prefixes.append(f"{prefix}/{length}")
+        option = option.payload
+    if isinstance(icmp, ICMPv6ND_RA):
+        info.ra_prefixes = tuple(prefixes)
+
+
+def _parse_ipv6(packet: Any, info: PacketInfo) -> Optional[PacketInfo]:
+    """Fills info from an IPv6 packet: header fields, the extension header
+    chain, then the upper layer (TCP, UDP with DNS and DHCPv6, ICMPv6 with
+    Neighbor Discovery). Returns None -- the packet is skipped, with a
+    debug log -- when the payload is shorter than the header says or the
+    extension header chain is longer than the limits above."""
+    from scapy.layers.inet import TCP, UDP
+    from scapy.layers.inet6 import IPv6
+
+    ip6 = packet[IPv6]
+    try:
+        payload_length = int(ip6.plen)
+        if len(ip6.payload) < payload_length:
+            logger.debug("Skipping truncated IPv6 packet from %s", ip6.src)
+            return None
+        info.src_ip = canonical(ip6.src)
+        info.dst_ip = canonical(ip6.dst)
+        info.ip_version = 6
+        info.ip_length = payload_length + 40 if payload_length else None
+        info.hop_limit = int(ip6.hlim)
+        info.flow_label = int(ip6.fl)
+
+        layer = ip6.payload
+        protocol = int(ip6.nh)
+        names: List[str] = []
+        total = 0
+        while protocol in _IPV6_EXTENSION_HEADERS and layer is not None and layer.fields_desc:
+            if len(names) >= MAX_IPV6_EXTENSION_HEADERS:
+                logger.debug("Skipping IPv6 packet from %s with too many extension headers", ip6.src)
+                return None
+            total += _extension_header_length(layer, protocol)
+            if total > MAX_IPV6_EXTENSION_BYTES:
+                logger.debug("Skipping IPv6 packet from %s with oversized extension headers", ip6.src)
+                return None
+            names.append(_IPV6_EXTENSION_HEADERS[protocol])
+            if protocol == 44:
+                info.is_fragment = True
+            if not hasattr(layer, "nh") or protocol == 50:
+                # ESP encrypts everything after it
+                protocol = -1
+                break
+            protocol = int(layer.nh)
+            layer = layer.payload
+        if names:
+            info.ipv6_extension_headers = tuple(names)
+
+        if isinstance(layer, TCP):
+            _parse_tcp(layer, info)
+            _parse_dns(layer, info)
+        elif isinstance(layer, UDP):
+            info.protocol = "UDP"
+            info.src_port = int(layer.sport)
+            info.dst_port = int(layer.dport)
+            if {info.src_port, info.dst_port} & _DHCPV6_PORTS:
+                _parse_dhcpv6(bytes(layer.payload), info)
+            _parse_dns(layer, info)
+        elif protocol == _ICMPV6 and layer is not None and hasattr(layer, "type"):
+            info.protocol = "ICMPv6"
+            info.icmp_type = int(layer.type)
+            info.icmp_code = int(getattr(layer, "code", 0) or 0)
+            if info.icmp_type in (
+                ICMPV6_ROUTER_ADVERTISEMENT,
+                ICMPV6_NEIGHBOR_SOLICITATION,
+                ICMPV6_NEIGHBOR_ADVERTISEMENT,
+            ):
+                _parse_ndp(layer, info)
+        else:
+            info.protocol = "IPv6"
+    except Exception:  # noqa: BLE001 - a malformed IPv6 packet must never take down capture
+        logger.debug("Skipping malformed IPv6 packet", exc_info=True)
+        return None
+    return info
+
+
 def parse_packet(packet: Any) -> Optional[PacketInfo]:
     """Converts a raw scapy packet (from sniff()'s prn callback usually) into
     our PacketInfo format. Returns None if packet is empty/None -- shouldn't
     normally happen but better safe.
     """
-    from scapy.layers.dns import DNS, dnsqtypes
     from scapy.layers.inet import ICMP, IP, TCP, UDP
+    from scapy.layers.inet6 import IPv6
     from scapy.layers.l2 import ARP, Ether
 
     if packet is None:
@@ -97,26 +338,10 @@ def parse_packet(packet: Any) -> Optional[PacketInfo]:
         info.src_ip = ip.src
         info.dst_ip = ip.dst
         info.ip_length = ip.len or None
+        info.ip_version = 4
 
         if TCP in packet:
-            tcp = packet[TCP]
-            info.protocol = "TCP"
-            info.src_port = int(tcp.sport)
-            info.dst_port = int(tcp.dport)
-            info.tcp_flags = str(tcp.flags)
-
-            # Cheap pre-check (TLS record content type is always the first
-            # byte) so plain TCP traffic doesn't pay for handshake parsing.
-            payload = bytes(tcp.payload)
-            if payload[:1] == b"\x16":
-                info.tls_ja3 = tls_parser.parse_client_hello(payload)
-                if info.tls_ja3 is None:
-                    cert_info = tls_parser.parse_certificate(payload)
-                    if cert_info is not None:
-                        info.tls_cert_subject = cert_info.subject
-                        info.tls_cert_issuer = cert_info.issuer
-                        info.tls_cert_not_before = cert_info.not_before
-                        info.tls_cert_not_after = cert_info.not_after
+            _parse_tcp(packet[TCP], info)
         elif UDP in packet:
             udp = packet[UDP]
             info.protocol = "UDP"
@@ -132,20 +357,11 @@ def parse_packet(packet: Any) -> Optional[PacketInfo]:
         else:
             info.protocol = "IP"
 
-        # Pull the queried name/type out of DNS *queries* (qr == 0) so the
-        # DNS tunnel detector can inspect them without re-parsing raw packets.
-        if DNS in packet:
-            dns = packet[DNS]
-            question = dns.qd
-            # dns.qd is a list on modern Scapy, a chained packet on older ones
-            if isinstance(question, list):
-                question = question[0] if question else None
-            if int(getattr(dns, "qr", 0) or 0) == 0 and question is not None:
-                qname = getattr(question, "qname", b"") or b""
-                if isinstance(qname, bytes):
-                    qname = qname.decode("utf-8", "replace")
-                info.dns_qname = qname.rstrip(".") or None
-                info.dns_qtype = dnsqtypes.get(int(question.qtype), str(question.qtype))
+        _parse_dns(packet, info)
+        return info
+
+    if IPv6 in packet:
+        return _parse_ipv6(packet, info)
 
     return info
 
@@ -194,6 +410,17 @@ def local_network_addresses() -> Tuple[Set[str], Set[str]]:
     return {a for a in addresses if a}, {g for g in gateways if g}
 
 
+# what's captured by default: IPv4, IPv6 and ARP, or IPv4 and ARP only (the
+# 3.3.0 default) with ipv6.enabled off -- see main.py
+DEFAULT_BPF_FILTER = "ip or ip6 or arp"
+IPV4_ONLY_BPF_FILTER = "ip or arp"
+
+
+def default_bpf_filter(ipv6_enabled: bool) -> str:
+    """The capture filter to use when none is given on the command line."""
+    return DEFAULT_BPF_FILTER if ipv6_enabled else IPV4_ONLY_BPF_FILTER
+
+
 class NetworkSniffer:
     """Captures packets on one or more interfaces and hands them off one by
     one.
@@ -220,14 +447,14 @@ class NetworkSniffer:
         self,
         interface: Union[str, List[str], None],
         packet_handler: Callable[[PacketInfo], None],
-        bpf_filter: Optional[str] = "ip or arp",
+        bpf_filter: Optional[str] = DEFAULT_BPF_FILTER,
     ) -> None:
         # interface=None (or []) lets scapy just pick whatever the default
         # is. A single string is normalized into a one-item list here, same
         # as config.py does for config.yaml, so the rest of this class only
         # ever deals with a list. bpf_filter is a standard BPF expression,
-        # defaults to ip+arp only so we're not drowning in ipv6/other noise
-        # we don't care about anyway.
+        # defaults to IPv4, IPv6 and ARP only, so we're not drowning in
+        # other link-layer noise we don't care about anyway.
         self.interfaces: List[str] = self._normalize_interface(interface)
         self.packet_handler = packet_handler
         self.bpf_filter = bpf_filter

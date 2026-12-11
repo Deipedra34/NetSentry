@@ -52,7 +52,7 @@ from src.notifications import NotificationDispatcher
 from src.pcap_export import PcapExporter
 from src.reports.scheduler import ReportScheduler
 from src.siem.dispatcher import SiemForwarder
-from src.sniffer import NetworkSniffer, list_interfaces
+from src.sniffer import NetworkSniffer, default_bpf_filter, list_interfaces
 from src.threat_intel import ThreatIntelLookup
 
 logger = logging.getLogger("netsentry.main")
@@ -90,8 +90,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--bpf-filter",
-        help="Berkeley Packet Filter expression to restrict capture (default: 'ip or arp').",
-        default="ip or arp",
+        help=(
+            "Berkeley Packet Filter expression to restrict capture (default: 'ip or ip6 or arp', "
+            "or 'ip or arp' with ipv6.enabled: false in config.yaml)."
+        ),
+        default=None,
     )
     parser.add_argument(
         "--web",
@@ -705,7 +708,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     sniffer = NetworkSniffer(
         interface=interfaces,
         packet_handler=engine.handle_packet,
-        bpf_filter=args.bpf_filter,
+        bpf_filter=args.bpf_filter or default_bpf_filter(config.ipv6.enabled),
     )
 
     try:
