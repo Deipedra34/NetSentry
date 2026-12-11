@@ -63,6 +63,10 @@ CRITICAL_EVENT_TYPES = {
     "ROGUE_DHCP_SERVER",
     "BEACONING",
     "DATA_EXFILTRATION",
+    "NDP_SPOOF",
+    "ROGUE_RA",
+    "RA_FLOOD",
+    "ROGUE_DHCPV6_SERVER",
 }
 
 # Relative ranking within CRITICAL_EVENT_TYPES, low to high -- formalizes the
@@ -84,6 +88,10 @@ EVENT_SEVERITY: Dict[str, str] = {
     "TLS_ANOMALY": "high",
     "BEACONING": "high",
     "DATA_EXFILTRATION": "high",
+    "NDP_SPOOF": "high",
+    "ROGUE_RA": "high",
+    "RA_FLOOD": "high",
+    "ROGUE_DHCPV6_SERVER": "high",
     "SYN_FLOOD": "critical",
 }
 

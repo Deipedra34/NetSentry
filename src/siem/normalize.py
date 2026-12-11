@@ -35,8 +35,12 @@ SCHEMA_VERSION = 1
 TEST_EVENT_TYPE = "siem_test"
 TEST_EVENT_DETAILS = "NetSentry SIEM forwarding test event -- not a real detection"
 
-# kept upper case in event_name ("DNS tunnel", "TLS anomaly")
-_ACRONYMS = {"ARP", "DHCP", "DNS", "DOS", "ICMP", "IP", "ML", "SIEM", "SYN", "TCP", "TLS", "UDP"}
+# kept upper case in event_name ("DNS tunnel", "TLS anomaly"), except the
+# few spelled with a lower-case letter ("Rogue DHCPv6 server")
+_ACRONYMS = {
+    "ARP", "DHCP", "DHCPV6", "DNS", "DOS", "ICMP", "IP", "ML", "NDP", "RA", "SIEM", "SYN", "TCP", "TLS", "UDP",
+}
+_SPELLED = {"DHCPV6": "DHCPv6"}
 
 # GeoIPLookup.locate() field -> suffix after "source_" / "destination_"
 _GEO_FIELDS = {
@@ -61,7 +65,9 @@ def event_name(event_type: str) -> str:
     """A readable name for an event type: "PORT_SCAN" -> "Port scan",
     "DNS_TUNNEL" -> "DNS tunnel"."""
     words = [word for word in clean_text(event_type).replace("-", "_").split("_") if word]
-    named = [word.upper() if word.upper() in _ACRONYMS else word.lower() for word in words]
+    named = [
+        _SPELLED.get(word.upper(), word.upper()) if word.upper() in _ACRONYMS else word.lower() for word in words
+    ]
     if named and named[0].islower():
         named[0] = named[0].capitalize()
     return " ".join(named) or "Event"
