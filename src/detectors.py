@@ -22,7 +22,14 @@ from typing import Any, Callable, Deque, Dict, FrozenSet, List, Optional, Tuple,
 import joblib
 
 from src import ml_features
-from src.addresses import in_networks, is_public_address, parse_networks
+from src.addresses import (
+    DEFAULT_AGGREGATE_PREFIX_LENGTH,
+    aggregation_key,
+    canonical,
+    in_networks,
+    is_public_address,
+    parse_networks,
+)
 from src.database import Event
 from src.packet_info import PacketInfo
 from src.utils import to_datetime
@@ -89,6 +96,84 @@ class Detector(ABC):
         raise NotImplementedError
 
 
+class _SourceAggregator:
+    """Maps packet sources to the key the volume and scan detectors count
+    them under (see addresses.aggregation_key): an IPv4 source is its own
+    key, a public IPv6 source counts under its aggregation prefix (a /64 by
+    default), so an attacker rotating through addresses in their prefix is
+    still one source with one cooldown.
+
+    For prefix keys it also remembers how often each address was seen, so
+    an event can name the most active address (as its source_ip, the one
+    to look up and block) alongside the prefix. Memory is bounded like the
+    detectors' own state: at most MAX_TRACKED_KEYS prefixes, least recently
+    active dropped first, and MAX_ADDRESSES_PER_KEY addresses per prefix
+    (later new addresses still count toward the prefix, they just aren't
+    listed individually).
+    """
+
+    MAX_TRACKED_KEYS = 10_000
+    MAX_ADDRESSES_PER_KEY = 1_000
+
+    def __init__(self, prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH) -> None:
+        self.prefix_length = prefix_length
+        # prefix key -> {address: packets seen}, least recently active first
+        self._addresses: Dict[str, Dict[str, int]] = {}
+
+    def key(self, src_ip: str) -> str:
+        """The counting key for src_ip, recording the address under it."""
+        key = aggregation_key(src_ip, self.prefix_length)
+        if key == src_ip:
+            return key
+        counts = self._addresses.pop(key, None)
+        if counts is None:
+            if len(self._addresses) >= self.MAX_TRACKED_KEYS:
+                del self._addresses[next(iter(self._addresses))]
+            counts = {}
+        self._addresses[key] = counts
+        address = canonical(src_ip) or src_ip
+        if address in counts or len(counts) < self.MAX_ADDRESSES_PER_KEY:
+            counts[address] = counts.get(address, 0) + 1
+        return key
+
+    def source(self, key: str, fallback: str) -> Tuple[str, str]:
+        """(the address to report as the event's source, text to append to
+        its details). For an IPv4 or unaggregated source that's (fallback,
+        ""); for a prefix, its most active address and a note naming the
+        prefix."""
+        counts = self._addresses.get(key)
+        if not counts:
+            return fallback, ""
+        top = max(counts, key=lambda address: counts[address])
+        many = len(counts)
+        return top, (
+            f"; source prefix {key} ({many} address{'es' if many != 1 else ''} seen, "
+            f"most active {top})"
+        )
+
+
+def _bounded_get(store: Dict[str, Any], key: str, factory: Callable[[], Any], limit: int) -> Any:
+    """store[key], created with factory() if missing. Re-inserts the key so
+    dict order doubles as least-recently-active-first, and evicts the
+    oldest key once store is at limit -- the bounded-memory pattern of
+    BruteForceDetector._touch, for detectors keyed on a plain string."""
+    entry = store.pop(key, None)
+    if entry is None:
+        if len(store) >= limit:
+            del store[next(iter(store))]
+        entry = factory()
+    store[key] = entry
+    return entry
+
+
+def _remember_alert(store: Dict[Any, float], key: Any, now: float, limit: int) -> None:
+    """store[key] = now, keeping at most `limit` cooldown entries."""
+    store.pop(key, None)
+    if len(store) >= limit:
+        del store[next(iter(store))]
+    store[key] = now
+
+
 class PortScanDetector(Detector):
     """Counts distinct destination ports contacted per source ip.
 
@@ -99,18 +184,25 @@ class PortScanDetector(Detector):
 
     name = "PORT_SCAN"
 
+    # cap on tracked sources (and cooldown entries), least recently active
+    # dropped first, so spoofed sources can't grow memory without bound
+    MAX_TRACKED_SOURCES = 10_000
+
     def __init__(
         self,
         port_threshold: int = 15,
         time_window: float = 10.0,
         cooldown: float = 30.0,
+        aggregate_prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH,
     ) -> None:
-        # port_threshold distinct ports within time_window secs = scan alert
+        # port_threshold distinct ports within time_window secs = scan alert.
+        # IPv6 sources are counted per aggregate_prefix_length prefix
         self.port_threshold = port_threshold
         self.time_window = time_window
         self.cooldown = cooldown
-        # src_ip -> {dst_port: last_seen_timestamp}
-        self._ports_by_ip: Dict[str, Dict[int, float]] = defaultdict(dict)
+        self._sources = _SourceAggregator(aggregate_prefix_length)
+        # source key -> {dst_port: last_seen_timestamp}
+        self._ports_by_ip: Dict[str, Dict[int, float]] = {}
         self._last_alert: Dict[str, float] = {}
 
     def process_packet(self, packet: PacketInfo) -> List[Event]:
@@ -122,7 +214,8 @@ class PortScanDetector(Detector):
             return []
 
         now = packet.timestamp
-        ports = self._ports_by_ip[packet.src_ip]
+        key = self._sources.key(packet.src_ip)
+        ports = _bounded_get(self._ports_by_ip, key, dict, self.MAX_TRACKED_SOURCES)
         ports[packet.dst_port] = now
 
         cutoff = now - self.time_window
@@ -132,20 +225,21 @@ class PortScanDetector(Detector):
         if len(ports) < self.port_threshold:
             return []
 
-        last_alert = self._last_alert.get(packet.src_ip, float("-inf"))
+        last_alert = self._last_alert.get(key, float("-inf"))
         if now - last_alert < self.cooldown:
             return []
 
-        self._last_alert[packet.src_ip] = now
+        _remember_alert(self._last_alert, key, now, self.MAX_TRACKED_SOURCES)
+        source_ip, prefix_note = self._sources.source(key, packet.src_ip)
         details = (
             f"{len(ports)} distinct ports contacted within {self.time_window:.0f}s "
             f"(threshold: {self.port_threshold}); recent ports: "
-            f"{sorted(ports.keys())[:20]}"
+            f"{sorted(ports.keys())[:20]}{prefix_note}"
         )
         return [
             Event(
                 event_type=self.name,
-                source_ip=packet.src_ip,
+                source_ip=source_ip,
                 details=details,
                 timestamp=to_datetime(now),
             )

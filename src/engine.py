@@ -87,6 +87,7 @@ def build_detectors(config: Config, enabled: List[str] | None = None) -> List[De
                 port_threshold=config.port_scan.port_threshold,
                 time_window=config.port_scan.time_window,
                 cooldown=config.port_scan.cooldown,
+                aggregate_prefix_length=config.ipv6.aggregate_prefix_length,
             )
         )
     if wants("arp_spoof", config.arp_spoof.enabled):

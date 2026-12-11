@@ -82,3 +82,78 @@ def test_different_source_ips_tracked_independently() -> None:
             make_packet(timestamp=1.0 + port, src_ip="10.0.0.2", dst_port=port)
         )
     assert events == []
+
+
+# --- IPv6 ---------------------------------------------------------------
+
+
+def test_ipv6_scan_alerts_like_ipv4() -> None:
+    detector = PortScanDetector(port_threshold=15, time_window=10.0, cooldown=30.0)
+    events = []
+    for port in range(20):
+        events += detector.process_packet(
+            make_packet(timestamp=1000.0 + port * 0.1, src_ip="2606:4700:1:2::9", dst_ip="2a00:1450::1", dst_port=port)
+        )
+    assert len(events) == 1
+    assert events[0].source_ip == "2606:4700:1:2::9"
+    assert "source prefix 2606:4700:1:2::/64" in events[0].details
+
+
+def test_ipv6_normal_traffic_does_not_alert() -> None:
+    detector = PortScanDetector(port_threshold=15)
+    events = []
+    for i in range(50):
+        events += detector.process_packet(make_packet(timestamp=1000.0 + i, src_ip="2606:4700::9", dst_port=443))
+    assert events == []
+
+
+def test_addresses_rotating_through_one_64_count_as_one_source() -> None:
+    detector = PortScanDetector(port_threshold=15, time_window=10.0)
+    events = []
+    for port in range(20):
+        # a fresh address for every probe, all in 2606:4700:1:2::/64
+        events += detector.process_packet(
+            make_packet(timestamp=1000.0 + port * 0.1, src_ip=f"2606:4700:1:2::{port + 1:x}", dst_port=port)
+        )
+    assert len(events) == 1
+    assert "2606:4700:1:2::/64" in events[0].details
+    assert "15 addresses seen" in events[0].details
+
+
+def test_addresses_from_different_64s_are_counted_separately() -> None:
+    detector = PortScanDetector(port_threshold=15, time_window=10.0)
+    events = []
+    for port in range(20):
+        events += detector.process_packet(
+            make_packet(timestamp=1000.0 + port * 0.1, src_ip=f"2606:4700:1:{port:x}::1", dst_port=port)
+        )
+    assert events == []
+
+
+def test_prefix_length_128_counts_each_address() -> None:
+    detector = PortScanDetector(port_threshold=15, time_window=10.0, aggregate_prefix_length=128)
+    events = []
+    for port in range(20):
+        events += detector.process_packet(
+            make_packet(timestamp=1000.0 + port * 0.1, src_ip=f"2606:4700:1:2::{port + 1:x}", dst_port=port)
+        )
+    assert events == []
+
+
+def test_ipv6_cooldown_is_per_prefix() -> None:
+    detector = PortScanDetector(port_threshold=5, time_window=10.0, cooldown=30.0)
+    events = []
+    for port in range(5):
+        events += detector.process_packet(make_packet(timestamp=100.0 + port, src_ip="2606:4700:1:2::1", dst_port=port))
+    # another address of the same /64 is still on the prefix's cooldown
+    for port in range(5, 10):
+        events += detector.process_packet(make_packet(timestamp=106.0 + port, src_ip="2606:4700:1:2::2", dst_port=port))
+    assert len(events) == 1
+
+
+def test_tracked_sources_are_capped(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(PortScanDetector, "MAX_TRACKED_SOURCES", 50)
+    detector = PortScanDetector(port_threshold=1000)
+    for i in range(500):
+        detector.process_packet(make_packet(timestamp=float(i), src_ip=f"2606:4700:{i:x}::1", dst_port=80))
+    assert len(detector._ports_by_ip) <= 50
