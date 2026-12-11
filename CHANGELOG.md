@@ -46,6 +46,10 @@ dates; the entries are taken from the commit history of each tag.
   Windows.
 - The dashboard and the Blocked IPs page wrap long addresses and show the
   full value on hover; the new event types have their own colors.
+- CI no longer runs the tests on macOS. GitHub's macOS runners are often
+  short of capacity, and jobs that waited too long for one were cancelled
+  and marked commits as failed. The macOS tests now run in their own
+  workflow (`macos.yml`), started by hand from the Actions tab.
 - Port scan, SYN flood, DNS tunnel and ML anomaly detection now cap the
   sources they track (10,000, least recently active dropped first), like
   the other detectors already did.

@@ -3147,7 +3147,7 @@ workflow's own `GITHUB_TOKEN`.
   pull request:
   - ruff, mypy, bandit and pip-audit;
   - the test suite on Python 3.10, 3.11, 3.12, 3.13 and 3.14 on Linux, and
-    on 3.10 and 3.14 on Windows and macOS;
+    on 3.10 and 3.14 on Windows;
   - a coverage run that uploads `coverage.xml` and fails below 91%;
   - the version consistency check and actionlint for the workflow files;
   - the Docker image build and a smoke test: the container is started in
@@ -3158,6 +3158,11 @@ workflow's own `GITHUB_TOKEN`.
 
   Nothing in CI needs administrator rights, a capture driver or real
   traffic; live packet capture isn't tested there.
+- **macOS tests** (`.github/workflows/macos.yml`), started by hand from the
+  Actions tab: the test suite on Python 3.10 and 3.14 on macOS. It's kept
+  out of CI because GitHub's macOS runners are often short of capacity,
+  and a job that waits too long for one is cancelled and marks the commit
+  as failed.
 - **CodeQL** (`.github/workflows/codeql.yml`): code scanning of the Python
   code on pushes, pull requests and weekly. Findings appear under the
   repository's Security tab.
