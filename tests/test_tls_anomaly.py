@@ -342,3 +342,31 @@ def _pytest_importorskip_cryptography():
         "NameOID": NameOID,
         "Encoding": serialization.Encoding,
     }
+
+
+# --- IPv6 ---------------------------------------------------------------
+
+BAD_JA3 = "e7d705a3286e19ea42f587b344ee6865"
+
+
+def test_ipv6_ja3_blocklist_match_triggers(tmp_path: Path) -> None:
+    detector = TLSAnomalyDetector(ja3_blocklist_path=_blocklist(tmp_path, BAD_JA3))
+    events = detector.process_packet(tls_packet(1.0, src_ip="2606:4700:4::1", ja3=BAD_JA3))
+    assert len(events) == 1
+    assert events[0].source_ip == "2606:4700:4::1"
+
+
+def test_ipv6_clean_handshake_does_not_trigger(tmp_path: Path) -> None:
+    detector = TLSAnomalyDetector(ja3_blocklist_path=_blocklist(tmp_path, BAD_JA3))
+    assert detector.process_packet(tls_packet(1.0, src_ip="2606:4700:4::1", ja3="0" * 32)) == []
+
+
+def test_ipv6_self_signed_certificate_and_cooldown(tmp_path: Path) -> None:
+    detector = TLSAnomalyDetector(ja3_blocklist_path=_blocklist(tmp_path), cooldown=60.0)
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    kwargs = {"cert_subject": "CN=evil", "cert_issuer": "CN=evil", "not_before": now - timedelta(days=100),
+              "not_after": now + timedelta(days=100)}
+    first = detector.process_packet(tls_packet(now.timestamp(), src_ip="2a00:1450::5", **kwargs))  # type: ignore[arg-type]
+    again = detector.process_packet(tls_packet(now.timestamp() + 5, src_ip="2a00:1450::5", **kwargs))  # type: ignore[arg-type]
+    assert len(first) == 1 and "self-signed" in first[0].details
+    assert again == []
