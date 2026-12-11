@@ -28,10 +28,11 @@ import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import requests
 
-from src.addresses import in_networks, is_public_address
+from src.addresses import canonical, in_networks, is_public_address
 from src.auto_block import _parse_whitelist
 from src.config import Config
 from src.database import Database, Event, ThreatIntelResult
@@ -167,6 +168,8 @@ class ThreatIntelLookup:
         """The (cached or freshly queried) result for one IP, or None if it
         isn't looked up at all or nothing came back. role ("source" or
         "destination") is only used in log messages."""
+        # one cache entry per host, however the event spelled its address
+        ip = canonical(ip) or ip
         if self._is_whitelisted(ip):
             logger.debug("Not looking up whitelisted %s IP %s", role, ip)
             return None
@@ -308,7 +311,8 @@ class ThreatIntelLookup:
     def _query_virustotal(self, ip: str) -> Dict[str, int]:
         settings = self.config.threat_intel.virustotal
         payload = self._get_json(
-            VIRUSTOTAL_URL.format(ip=ip),
+            # an IPv6 address's colons are percent-encoded in the URL path
+            VIRUSTOTAL_URL.format(ip=quote(ip, safe="")),
             headers={"x-apikey": settings.api_key, "Accept": "application/json"},
         )
         try:

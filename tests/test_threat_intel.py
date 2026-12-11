@@ -419,3 +419,36 @@ def test_engine_survives_threat_intel_crash(in_memory_db: Database) -> None:
 
     assert engine.event_count == 1
     notifier.notify.assert_called_once()
+
+
+# --- IPv6 ---------------------------------------------------------------------
+
+IPV6_ATTACKER = "2a01:4f8:1:2::66"
+
+
+def test_ipv6_source_is_looked_up_with_an_encoded_virustotal_url(in_memory_db: Database) -> None:
+    lookup = ThreatIntelLookup(_config(), in_memory_db)
+    with patch("src.threat_intel.requests.get", side_effect=_fake_get()) as mock_get:
+        result = lookup.enrich(Event("SYN_FLOOD", IPV6_ATTACKER, "flood"), now=1000.0)
+    assert result is not None
+    urls = _called_urls(mock_get)
+    assert "https://www.virustotal.com/api/v3/ip_addresses/2a01%3A4f8%3A1%3A2%3A%3A66" in urls
+    abuse_call = next(call for call in mock_get.call_args_list if call.args[0] == ABUSEIPDB_URL)
+    assert abuse_call.kwargs["params"]["ipAddress"] == IPV6_ATTACKER
+
+
+def test_ipv6_spellings_share_one_cache_entry(in_memory_db: Database) -> None:
+    lookup = ThreatIntelLookup(_config(), in_memory_db)
+    with patch("src.threat_intel.requests.get", side_effect=_fake_get()) as mock_get:
+        lookup.enrich(Event("SYN_FLOOD", IPV6_ATTACKER, "x"), now=1000.0)
+        lookup.enrich(Event("SYN_FLOOD", "2A01:04F8:0001:0002:0000:0000:0000:0066", "x"), now=1001.0)
+    assert len(mock_get.call_args_list) == 2  # one per service, then cached
+    assert in_memory_db.get_threat_intel(IPV6_ATTACKER) is not None
+
+
+def test_non_global_ipv6_is_never_looked_up(in_memory_db: Database) -> None:
+    lookup = ThreatIntelLookup(_config(), in_memory_db)
+    with patch("src.threat_intel.requests.get") as mock_get:
+        for ip in ("fe80::1", "fd00::5", "ff02::1", "::1", "2001:db8::7"):
+            assert lookup.enrich(Event("SYN_FLOOD", ip, "x"), now=1000.0) is None
+    mock_get.assert_not_called()
