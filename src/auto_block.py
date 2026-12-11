@@ -32,14 +32,28 @@ import re
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import TYPE_CHECKING, List, Optional
 
-from src.addresses import IPNetwork, in_networks, is_private_address, parse_networks
+from src.addresses import (
+    IPNetwork,
+    aggregation_prefix,
+    in_networks,
+    is_private_address,
+    parse_address,
+    parse_networks,
+)
 from src.config import Config
 from src.database import BlockedIP, Database, Event
 from src.notifications import EVENT_SEVERITY, SEVERITY_LEVELS
 
+if TYPE_CHECKING:  # block_management imports this module
+    from src.block_management import ProtectedAddresses
+
 logger = logging.getLogger("netsentry.auto_block")
+
+# ipv6.block_prefix never blocks a range wider than this (the same limit
+# manual blocks have, block_management.MIN_IPV6_PREFIX)
+MIN_BLOCK_PREFIX_LENGTH = 48
 
 # how often (seconds) maybe_check_expired actually hits the db, even though
 # it's called on every packet -- no need to check for expired blocks more
@@ -150,11 +164,60 @@ class AutoBlocker:
     seconds.
     """
 
-    def __init__(self, config: Config, database: Database, whitelist: Optional[List[str]] = None) -> None:
+    def __init__(
+        self,
+        config: Config,
+        database: Database,
+        whitelist: Optional[List[str]] = None,
+        protected: Optional[ProtectedAddresses] = None,
+    ) -> None:
         self.config = config
         self.database = database
         self._whitelist_networks = _parse_whitelist(whitelist or [])
         self._last_expiry_check = 0.0
+        # this machine's own addresses and gateway(s), looked up the first
+        # time an IPv6 source is about to be blocked (tests pass their own)
+        self._protected = protected
+
+    def _protected_addresses(self) -> ProtectedAddresses:
+        from src.block_management import ProtectedAddresses, _local_protected_addresses
+
+        if self._protected is None:
+            try:
+                self._protected = _local_protected_addresses()
+            except Exception:  # noqa: BLE001 - fail closed below, never crash the engine
+                logger.warning("Could not read this machine's addresses for the IPv6 block rules", exc_info=True)
+                return ProtectedAddresses()
+        return self._protected
+
+    def block_target(self, source_ip: str) -> str:
+        """What a block on source_ip covers: the address itself, or with
+        ipv6.block_prefix its aggregation prefix -- only for a public IPv6
+        address, and only when that prefix is /48 or longer."""
+        ipv6 = self.config.ipv6
+        address = parse_address(source_ip)
+        if address is None or address.version != 6:
+            return source_ip
+        if ipv6.block_prefix and MIN_BLOCK_PREFIX_LENGTH <= ipv6.aggregate_prefix_length < 128:
+            prefix = aggregation_prefix(address, ipv6.aggregate_prefix_length)
+            if prefix is not None:
+                return str(prefix)
+        return str(address)
+
+    def _ipv6_refusal(self, target: str) -> Optional[str]:
+        """Why target (an IPv6 address or prefix) must not be blocked, or
+        None: the never-block rules manual blocks follow (loopback,
+        unspecified, multicast, link-local, unique local and other
+        non-public addresses, the whitelist, this machine's own addresses and
+        its gateway), applied to a prefix as a whole."""
+        from src.block_management import BlockRefused, check_blockable
+
+        network = ipaddress.ip_network(target, strict=False)
+        try:
+            check_blockable(network, self._whitelist_networks, self._protected_addresses())
+        except BlockRefused as exc:
+            return str(exc)
+        return None
 
     def _is_whitelisted(self, source_ip: str) -> bool:
         """True if source_ip matches an exact IP or falls inside a CIDR
@@ -181,11 +244,17 @@ class AutoBlocker:
         if _is_private_or_local(event.source_ip):
             logger.debug("Not auto-blocking private/local source IP %s", event.source_ip)
             return
-        if self.database.get_active_block(event.source_ip) is not None:
-            logger.debug("Source IP %s is already blocked, skipping", event.source_ip)
+        target = self.block_target(event.source_ip)
+        if ":" in target:  # IPv6: the full never-block rules, as for a manual block
+            refusal = self._ipv6_refusal(target)
+            if refusal is not None:
+                logger.info("Not auto-blocking %s: %s", target, refusal)
+                return
+        if self.database.get_active_block(target) is not None:
+            logger.debug("Source IP %s is already blocked, skipping", target)
             return
 
-        self._apply_block(event)
+        self._apply_block(event, target)
 
     def maybe_check_expired(self, now: Optional[float] = None) -> None:
         """Called on every packet; actually checks for and lifts expired
@@ -209,8 +278,8 @@ class AutoBlocker:
             return False
         return SEVERITY_LEVELS.index(EVENT_SEVERITY[event_type]) >= SEVERITY_LEVELS.index(min_severity)
 
-    def _apply_block(self, event: Event) -> None:
-        ip = event.source_ip
+    def _apply_block(self, event: Event, target: Optional[str] = None) -> None:
+        ip = target or event.source_ip
         command = self._build_block_command(ip)
         if command is None:
             logger.warning(
