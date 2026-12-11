@@ -13,6 +13,10 @@ services:
     # interfaces and traffic, not just the container's own virtual NIC.
     # Fully works on Linux only: on Docker Desktop (Windows/macOS) "host"
     # is Docker's VM, not your physical machine -- see README.md "Docker".
+    # Host networking is also what lets NetSentry see IPv6: the container
+    # gets the host's IPv6 addresses and link-local traffic (NDP, Router
+    # Advertisements, DHCPv6) without enabling IPv6 in Docker's own bridge
+    # networks. Bridge mode would show only the container's own traffic.
     network_mode: host
 
     # Raw packet capture needs NET_RAW; NET_ADMIN covers interface-level
