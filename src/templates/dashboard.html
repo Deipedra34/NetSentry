@@ -118,6 +118,10 @@
     vertical-align: top;
   }
   tbody tr:last-child td { border-bottom: none; }
+  /* an IPv6 address (up to 39 characters, more for a prefix) wraps inside
+     its cell instead of being cut off; the full value is the tooltip */
+  td.ip { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.85rem;
+    overflow-wrap: anywhere; min-width: 9rem; max-width: 18rem; }
   tbody tr:hover { background: rgba(255,255,255,0.02); }
   .badge {
     display: inline-block;
@@ -139,6 +143,10 @@
   .badge.ROGUE_DHCP_SERVER { background: rgba(247,140,108,0.15); color: #f78c6c; }
   .badge.BEACONING { background: rgba(0,230,118,0.15); color: #00e676; }
   .badge.DATA_EXFILTRATION { background: rgba(255,64,129,0.15); color: #ff4081; }
+  .badge.NDP_SPOOF { background: rgba(255,171,64,0.15); color: #ffab40; }
+  .badge.ROGUE_RA { background: rgba(244,143,177,0.15); color: #f48fb1; }
+  .badge.RA_FLOOD { background: rgba(128,203,196,0.15); color: #80cbc4; }
+  .badge.ROGUE_DHCPV6_SERVER { background: rgba(206,147,216,0.15); color: #ce93d8; }
   .charts-header {
     display: flex;
     align-items: center;
@@ -325,6 +333,12 @@ function escapeHtml(str) {
   return div.innerHTML;
 }
 
+// escapeHtml leaves quotes alone, which is fine in element text but not
+// inside an attribute value
+function escapeAttr(str) {
+  return escapeHtml(str).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 function formatThreatIntel(ti) {
   if (!ti) return '<span class="muted">&mdash;</span>';
   const parts = [];
@@ -371,7 +385,7 @@ async function refreshEvents() {
       body.innerHTML = events.map(ev => `
         <tr>
           <td>${escapeHtml(ev.timestamp)}</td>
-          <td>${escapeHtml(ev.source_ip)}</td>
+          <td class="ip" title="${escapeAttr(ev.source_ip)}">${escapeHtml(ev.source_ip)}</td>
           <td><span class="badge ${escapeHtml(ev.event_type)}">${escapeHtml(ev.event_type)}</span></td>
           <td>${escapeHtml(ev.details)}</td>
           <td>${formatThreatIntel(ev.threat_intel)}</td>
@@ -385,7 +399,7 @@ async function refreshEvents() {
     } else {
       blockedBody.innerHTML = blockedIps.map(b => `
         <tr>
-          <td>${escapeHtml(b.source_ip)}</td>
+          <td class="ip" title="${escapeAttr(b.source_ip)}">${escapeHtml(b.source_ip)}</td>
           <td><span class="badge ${escapeHtml(b.event_type)}">${escapeHtml(b.event_type)}</span></td>
           <td>${escapeHtml(b.blocked_at)}</td>
           <td>${escapeHtml(b.expires_at ?? "never")}</td>
@@ -419,6 +433,10 @@ const TYPE_COLORS = {
   ROGUE_DHCP_SERVER: "#f78c6c",
   BEACONING: "#00e676",
   DATA_EXFILTRATION: "#ff4081",
+  NDP_SPOOF: "#ffab40",
+  ROGUE_RA: "#f48fb1",
+  RA_FLOOD: "#80cbc4",
+  ROGUE_DHCPV6_SERVER: "#ce93d8",
 };
 const css = getComputedStyle(document.documentElement);
 const MUTED = css.getPropertyValue("--muted").trim();
