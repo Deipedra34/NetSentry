@@ -95,3 +95,45 @@ def test_non_dns_traffic_is_ignored() -> None:
     detector = DNSTunnelDetector()
     packet = make_packet(timestamp=1.0, protocol="TCP", dst_port=443, tcp_flags="S")
     assert detector.process_packet(packet) == []
+
+
+# --- IPv6 ---------------------------------------------------------------
+
+
+def test_ipv6_normal_query_does_not_trigger() -> None:
+    detector = DNSTunnelDetector()
+    assert detector.process_packet(dns_query(1.0, "www.example.com", "AAAA", src_ip="2606:4700:8::1")) == []
+
+
+def test_ipv6_long_high_entropy_subdomain_triggers() -> None:
+    detector = DNSTunnelDetector()
+    qname = "x7k2q9z4m1v8b3n6c5t0r8w2e4y6u1i3o9p7a5s2d4f6g8h1j3k5l7.tunnel.example.com"
+    events = detector.process_packet(dns_query(1.0, qname, src_ip="2606:4700:8::1"))
+    assert len(events) == 1
+    assert events[0].source_ip == "2606:4700:8::1"
+
+
+def test_ipv6_query_rate_counts_the_whole_64() -> None:
+    detector = DNSTunnelDetector(max_queries_per_minute=30)
+    events = []
+    for i in range(40):
+        events += detector.process_packet(dns_query(1.0 + i, f"q{i}.example.com", src_ip=f"2606:4700:8::{i + 1:x}"))
+    assert len(events) == 1
+    assert "query rate" in events[0].details
+    assert "2606:4700:8::/64" in events[0].details
+
+
+def test_ipv6_query_rate_from_different_64s_is_separate() -> None:
+    detector = DNSTunnelDetector(max_queries_per_minute=30)
+    events = []
+    for i in range(40):
+        events += detector.process_packet(dns_query(1.0 + i, f"q{i}.example.com", src_ip=f"2606:4700:8:{i:x}::1"))
+    assert events == []
+
+
+def test_dns_tracked_sources_are_capped(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(DNSTunnelDetector, "MAX_TRACKED_SOURCES", 10)
+    detector = DNSTunnelDetector()
+    for i in range(100):
+        detector.process_packet(dns_query(float(i), "www.example.com", src_ip=f"2606:4700:{i:x}::1"))
+    assert len(detector._query_times) <= 10

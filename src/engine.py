@@ -119,6 +119,7 @@ def build_detectors(config: Config, enabled: List[str] | None = None) -> List[De
                 entropy_threshold=config.dns_tunnel.entropy_threshold,
                 suspicious_query_types=config.dns_tunnel.suspicious_query_types,
                 cooldown=config.dns_tunnel.cooldown,
+                aggregate_prefix_length=config.ipv6.aggregate_prefix_length,
             )
         )
     if wants("tls_anomaly", config.tls_anomaly.enabled):

@@ -499,6 +499,8 @@ class DNSTunnelDetector(Detector):
     # score needed to raise an alert; strong signals are worth 2, elevated
     # ("close but under threshold") signals and a suspicious query type 1
     TRIGGER_SCORE = 2.0
+    # same bounded-memory cap as PortScanDetector
+    MAX_TRACKED_SOURCES = 10_000
 
     def __init__(
         self,
@@ -507,7 +509,10 @@ class DNSTunnelDetector(Detector):
         entropy_threshold: float = 3.5,
         suspicious_query_types: Optional[List[str]] = None,
         cooldown: float = 60.0,
+        aggregate_prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH,
     ) -> None:
+        # IPv6 sources are counted per aggregate_prefix_length prefix
+        self._sources = _SourceAggregator(aggregate_prefix_length)
         self.max_subdomain_length = max_subdomain_length
         self.max_queries_per_minute = max_queries_per_minute
         self.entropy_threshold = entropy_threshold
@@ -520,8 +525,8 @@ class DNSTunnelDetector(Detector):
             )
         ]
         self.cooldown = cooldown
-        # src_ip -> deque of DNS query timestamps within the rolling window
-        self._query_times: Dict[str, Deque[float]] = defaultdict(deque)
+        # source key -> deque of DNS query timestamps within the rolling window
+        self._query_times: Dict[str, Deque[float]] = {}
         self._last_alert: Dict[str, float] = {}
 
     def process_packet(self, packet: PacketInfo) -> List[Event]:
@@ -535,7 +540,8 @@ class DNSTunnelDetector(Detector):
             return []
 
         now = packet.timestamp
-        times = self._query_times[packet.src_ip]
+        source = self._sources.key(packet.src_ip)
+        times = _bounded_get(self._query_times, source, deque, self.MAX_TRACKED_SOURCES)
         times.append(now)
         cutoff = now - self.WINDOW_SECONDS
         while times and times[0] < cutoff:
@@ -577,20 +583,21 @@ class DNSTunnelDetector(Detector):
         if score < self.TRIGGER_SCORE:
             return []
 
-        last_alert = self._last_alert.get(packet.src_ip, float("-inf"))
+        last_alert = self._last_alert.get(source, float("-inf"))
         if now - last_alert < self.cooldown:
             return []
 
-        self._last_alert[packet.src_ip] = now
+        _remember_alert(self._last_alert, source, now, self.MAX_TRACKED_SOURCES)
+        source_ip, prefix_note = self._sources.source(source, packet.src_ip)
         details = (
             f"Suspicious DNS query for '{packet.dns_qname}' -- "
             + ", ".join(signals)
-            + f" (score {score:.0f}/{self.TRIGGER_SCORE:.0f})"
+            + f" (score {score:.0f}/{self.TRIGGER_SCORE:.0f}){prefix_note}"
         )
         return [
             Event(
                 event_type=self.name,
-                source_ip=packet.src_ip,
+                source_ip=source_ip,
                 details=details,
                 timestamp=to_datetime(now),
             )
