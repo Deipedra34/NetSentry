@@ -428,3 +428,32 @@ def test_threat_intel_enriches_public_source_and_destination(in_memory_db: Datab
         "something sketchy happened [AbuseIPDB: 87% confidence, 42 reports] "
         f"[destination {DST}: AbuseIPDB: 87% confidence, 42 reports]"
     )
+
+
+# --- IPv6 ---------------------------------------------------------------
+
+
+def test_ipv6_upload_to_a_public_address_alerts() -> None:
+    from src.detectors import ExfiltrationDetector
+    from tests.conftest import make_packet as packet
+
+    detector = ExfiltrationDetector(max_outbound_mb=1.0, max_single_destination_mb=100.0, baseline_enabled=False)
+    events = []
+    for i in range(100):
+        events += detector.process_packet(packet(timestamp=1.0 + i * 0.1, src_ip="fd00::5", dst_ip="2606:4700::66",
+                                                 length=15_000))
+    assert len(events) == 1
+    assert events[0].source_ip == "fd00::5"
+    assert events[0].destination_ip == "2606:4700::66"
+
+
+def test_ipv6_local_traffic_is_ignored() -> None:
+    from src.detectors import ExfiltrationDetector
+    from tests.conftest import make_packet as packet
+
+    detector = ExfiltrationDetector(max_outbound_mb=0.01, baseline_enabled=False)
+    events = []
+    for i in range(50):
+        events += detector.process_packet(packet(timestamp=1.0 + i, src_ip="fd00::5", dst_ip="fe80::9", length=15_000))
+        events += detector.process_packet(packet(timestamp=1.0 + i, src_ip="fd00::5", dst_ip="ff02::fb", length=15_000))
+    assert events == []
