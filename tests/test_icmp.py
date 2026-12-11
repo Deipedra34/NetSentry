@@ -181,3 +181,71 @@ def test_tracked_sources_and_hosts_are_capped() -> None:
             make_ping(timestamp=2.0 + i * 0.001, src_ip="10.9.9.9", dst_ip=f"172.16.{i // 250}.{i % 250}")
         )
     assert len(detector._hosts_by_ip["10.9.9.9"]) <= 50
+
+
+# --- ICMPv6 -------------------------------------------------------------
+
+
+def ping6(t: float, src: str = "2606:4700:3::1", dst: str = "2a00:1450::1", icmp_type: int = 128,
+          length: int = 64) -> PacketInfo:
+    return make_packet(timestamp=t, src_ip=src, dst_ip=dst, protocol="ICMPv6", src_port=None, dst_port=None,
+                       tcp_flags=None, icmp_type=icmp_type, icmp_code=0, length=length)
+
+
+def test_icmpv6_flood_alerts() -> None:
+    detector = ICMPDetector(flood_max_packets=20, flood_window_seconds=10, flag_large_packets=False)
+    events = []
+    for i in range(25):
+        events += detector.process_packet(ping6(100.0 + i * 0.1))
+    assert [e.event_type for e in events] == ["ICMP_FLOOD"]
+    assert events[0].source_ip == "2606:4700:3::1"
+
+
+def test_few_icmpv6_pings_do_not_alert() -> None:
+    detector = ICMPDetector(flood_max_packets=20)
+    assert sum((detector.process_packet(ping6(100.0 + i)) for i in range(5)), []) == []
+
+
+def test_icmpv6_replies_and_ndp_are_not_counted() -> None:
+    detector = ICMPDetector(flood_max_packets=5, sweep_max_hosts=3)
+    events = []
+    for i in range(20):
+        for icmp_type in (129, 133, 134, 135, 136, 1):
+            events += detector.process_packet(ping6(100.0 + i * 0.1, icmp_type=icmp_type, dst=f"2a00:1450::{i + 1:x}"))
+    assert events == []
+
+
+def test_icmpv6_type_8_is_not_an_echo_request() -> None:
+    detector = ICMPDetector(flood_max_packets=3)
+    assert sum((detector.process_packet(ping6(100.0 + i, icmp_type=8)) for i in range(5)), []) == []
+
+
+def test_icmpv6_sweep_from_rotating_addresses_is_one_source() -> None:
+    detector = ICMPDetector(sweep_max_hosts=10, flood_max_packets=1000, flag_large_packets=False)
+    events = []
+    for i in range(12):
+        events += detector.process_packet(ping6(100.0 + i, src=f"2606:4700:3::{i + 1:x}", dst=f"2a00:1450::{i + 1:x}"))
+    assert [e.event_type for e in events] == ["PING_SWEEP"]
+    assert "2606:4700:3::/64" in events[0].details
+
+
+def test_icmpv6_sources_in_different_64s_are_separate() -> None:
+    detector = ICMPDetector(flood_max_packets=10, sweep_max_hosts=1000, flag_large_packets=False)
+    events = []
+    for i in range(15):
+        events += detector.process_packet(ping6(100.0 + i * 0.1, src=f"2606:4700:3:{i:x}::1"))
+    assert events == []
+
+
+def test_oversized_icmpv6_echo() -> None:
+    detector = ICMPDetector(large_packet_bytes=1000)
+    events = detector.process_packet(ping6(100.0, length=1500))
+    assert [e.event_type for e in events] == ["ICMP_OVERSIZED"]
+
+
+def test_icmpv6_cooldown_is_per_event_type() -> None:
+    detector = ICMPDetector(flood_max_packets=5, sweep_max_hosts=5, cooldown=60.0, flag_large_packets=False)
+    events = []
+    for i in range(30):
+        events += detector.process_packet(ping6(100.0 + i * 0.1, dst=f"2a00:1450::{i + 1:x}"))
+    assert sorted(e.event_type for e in events) == ["ICMP_FLOOD", "PING_SWEEP"]

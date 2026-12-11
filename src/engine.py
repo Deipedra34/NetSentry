@@ -168,6 +168,7 @@ def build_detectors(config: Config, enabled: List[str] | None = None) -> List[De
                 flag_large_packets=config.icmp.flag_large_packets,
                 large_packet_bytes=config.icmp.large_packet_bytes,
                 cooldown=config.icmp.cooldown,
+                aggregate_prefix_length=config.ipv6.aggregate_prefix_length,
             )
         )
     if wants("dhcp", config.dhcp.enabled):

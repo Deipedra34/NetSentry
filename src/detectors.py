@@ -1086,6 +1086,8 @@ class ICMPDetector(Detector):
     OVERSIZED_EVENT = "ICMP_OVERSIZED"
 
     ECHO_REQUEST = 8
+    # the ICMPv6 echo request (protocol "ICMPv6"), counted the same way
+    ICMPV6_ECHO_REQUEST = 128
     # same memory caps as BruteForceDetector: tracked source IPs (and
     # cooldown entries) are capped, dropping the least recently active one
     # first, so a spoofed-source flood can't grow memory without bound...
@@ -1105,7 +1107,10 @@ class ICMPDetector(Detector):
         flag_large_packets: bool = True,
         large_packet_bytes: int = 1000,
         cooldown: float = 60.0,
+        aggregate_prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH,
     ) -> None:
+        # IPv6 sources are counted per aggregate_prefix_length prefix
+        self._sources = _SourceAggregator(aggregate_prefix_length)
         self.flood_max_packets = flood_max_packets
         self.flood_window_seconds = flood_window_seconds
         self.sweep_max_hosts = sweep_max_hosts
@@ -1135,13 +1140,16 @@ class ICMPDetector(Detector):
         store[key] = entries
         return entries
 
-    def _alert(self, packet: PacketInfo, event_type: str, details: str) -> List[Event]:
-        """One event for packet.src_ip, unless that IP is still on cooldown
-        for this event_type."""
-        source_ip = packet.src_ip
-        if not source_ip:  # process_packet only gets here for packets that have one
+    def _alert(self, packet: PacketInfo, event_type: str, details: str, source: str = "") -> List[Event]:
+        """One event for packet.src_ip (or, for an aggregated IPv6 source,
+        its prefix's most active address), unless the source key is still
+        on cooldown for this event_type."""
+        if not packet.src_ip:  # process_packet only gets here for packets that have one
             return []
-        key = (source_ip, event_type)
+        source = source or packet.src_ip
+        source_ip, prefix_note = self._sources.source(source, packet.src_ip)
+        details += prefix_note
+        key = (source, event_type)
         now = packet.timestamp
         last_alert = self._last_alert.get(key, float("-inf"))
         if now - last_alert < self.cooldown:
@@ -1162,16 +1170,20 @@ class ICMPDetector(Detector):
     def process_packet(self, packet: PacketInfo) -> List[Event]:
         """Records an echo request and checks it against the flood, sweep
         and oversized-packet thresholds -- can return more than one event."""
-        if not packet.src_ip or packet.protocol != "ICMP":
+        if not packet.src_ip:
             return []
-        if packet.icmp_type != self.ECHO_REQUEST:
+        if (packet.protocol, packet.icmp_type) not in (
+            ("ICMP", self.ECHO_REQUEST),
+            ("ICMPv6", self.ICMPV6_ECHO_REQUEST),
+        ):
             return []
 
         now = packet.timestamp
         events: List[Event] = []
+        source = self._sources.key(packet.src_ip)
 
         times = self._touch(
-            self._echo_times, packet.src_ip, lambda: deque(maxlen=self._max_packets)
+            self._echo_times, source, lambda: deque(maxlen=self._max_packets)
         )
         times.append(now)
         cutoff = now - self.flood_window_seconds
@@ -1184,10 +1196,11 @@ class ICMPDetector(Detector):
                 self.FLOOD_EVENT,
                 f"ICMP flood: {len(times)} echo requests in {self.flood_window_seconds:.0f}s "
                 f"(~{rate:.1f}/s, threshold: {self.flood_max_packets})",
+                source,
             )
 
         if packet.dst_ip:
-            hosts = self._touch(self._hosts_by_ip, packet.src_ip, dict)
+            hosts = self._touch(self._hosts_by_ip, source, dict)
             # re-insert so the dict stays ordered oldest-seen first, which
             # lets expiry stop at the first host still inside the window
             hosts.pop(packet.dst_ip, None)
@@ -1208,6 +1221,7 @@ class ICMPDetector(Detector):
                     f"Ping sweep: {len(hosts)} distinct hosts probed in "
                     f"{self.sweep_window_seconds:.0f}s (threshold: {self.sweep_max_hosts}); "
                     f"recent hosts: {recent}",
+                    source,
                 )
 
         if self.flag_large_packets and packet.length > self.large_packet_bytes:
@@ -1216,6 +1230,7 @@ class ICMPDetector(Detector):
                 self.OVERSIZED_EVENT,
                 f"Oversized ICMP echo request: {packet.length} bytes to {packet.dst_ip} "
                 f"(threshold: {self.large_packet_bytes} bytes)",
+                source,
             )
 
         return events
