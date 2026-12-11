@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Optional, Tuple
 
 
 @dataclass
@@ -68,12 +68,46 @@ class PacketInfo:
     dhcp_chaddr: Optional[str] = None
     dhcp_server_id: Optional[str] = None
     length: int = 0
-    # the IPv4 header's total length field (IP header + payload, no
-    # Ethernet framing), when there is one -- see sniffer.py. Detectors that
-    # measure data volume prefer it over `length`, falling back to `length`
-    # when it's missing (non-IPv4, hand-built test packets) or 0 (some
-    # capture offloads leave it unset on large segments)
+    # the IP packet's length without Ethernet framing, when there is one --
+    # see sniffer.py: the IPv4 total length field (header + payload), or for
+    # IPv6 the payload length plus the 40-byte fixed header, so both count
+    # the same way. Detectors that measure data volume prefer it over
+    # `length`, falling back to `length` when it's missing (non-IP,
+    # hand-built test packets) or 0 (some capture offloads leave it unset
+    # on large segments)
     ip_length: Optional[int] = None
+    # 4 or 6 for IP packets (None for ARP and anything without an IP header)
+    ip_version: Optional[int] = None
+    # IPv6-only fields, None for IPv4 -- see sniffer.py. ICMPv6 packets use
+    # protocol "ICMPv6" with icmp_type / icmp_code above (128 is an echo
+    # request, 134 a Router Advertisement, 135/136 Neighbor Solicitation /
+    # Advertisement). hop_limit and flow_label come from the IPv6 header,
+    # ipv6_extension_headers names the extension headers in order (e.g.
+    # ("hop-by-hop", "fragment")), and is_fragment is True when there's a
+    # fragment header.
+    hop_limit: Optional[int] = None
+    flow_label: Optional[int] = None
+    ipv6_extension_headers: Optional[Tuple[str, ...]] = None
+    is_fragment: Optional[bool] = None
+    # Neighbor Solicitation / Advertisement: the target address, the
+    # link-layer address option (source for NS/RA, target for NA), and the
+    # NA override / solicited flags
+    ndp_target: Optional[str] = None
+    ndp_lladdr: Optional[str] = None
+    ndp_override: Optional[bool] = None
+    ndp_solicited: Optional[bool] = None
+    # Router Advertisement: router lifetime in seconds (0 = "not a default
+    # router"), advertised prefixes ("2001:db8:1::/64"), managed / other
+    # configuration flags. The router's MAC is ndp_lladdr or src_mac.
+    ra_router_lifetime: Optional[int] = None
+    ra_prefixes: Optional[Tuple[str, ...]] = None
+    ra_managed: Optional[bool] = None
+    ra_other: Optional[bool] = None
+    # DHCPv6 (UDP 546/547): message type as an uppercase name ("SOLICIT",
+    # "ADVERTISE", "REQUEST", "REPLY", ...) and the server identifier option
+    # (the server's DUID as lower-case hex), when present
+    dhcpv6_message_type: Optional[str] = None
+    dhcpv6_server_id: Optional[str] = None
     # original Scapy packet object, if this PacketInfo came from a live
     # capture (sniffer.py sets it) -- None for hand-built test packets
     raw_packet: Optional[Any] = None
