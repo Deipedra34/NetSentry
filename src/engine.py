@@ -7,10 +7,10 @@ whatever events come out get saved to the db and logged. Nothing fancy.
 
 from __future__ import annotations
 
-import ipaddress
 import logging
-from typing import List, Union
+from typing import List
 
+from src.addresses import IPNetwork, in_networks, parse_networks
 from src.auto_block import AutoBlocker
 from src.config import Config
 from src.database import Database
@@ -215,11 +215,12 @@ def build_detectors(config: Config, enabled: List[str] | None = None) -> List[De
     return detectors
 
 
-def _parse_whitelist(entries: List[str]) -> List[Union[ipaddress.IPv4Network, ipaddress.IPv6Network]]:
-    """Turns whitelist strings (exact IPs or CIDR ranges) into ip_network objects
-    we can do fast `in` checks against. strict=False so a bare IP like
-    "10.0.0.5" doesn't blow up for not being a proper network address."""
-    return [ipaddress.ip_network(entry, strict=False) for entry in entries]
+def _parse_whitelist(entries: List[str]) -> List[IPNetwork]:
+    """Turns whitelist strings (exact IPs or CIDR ranges, IPv4 and IPv6
+    mixed) into networks we can do fast `in` checks against -- see
+    src/addresses.py. A bare IP like "10.0.0.5" is a /32 (or /128), a zone
+    ID is dropped, and an invalid entry is skipped with a warning."""
+    return parse_networks(entries, "whitelist")
 
 
 class DetectionEngine:
@@ -265,14 +266,10 @@ class DetectionEngine:
 
     def _is_whitelisted(self, src_ip: str | None) -> bool:
         """True if src_ip matches an exact IP or falls inside a CIDR range
-        from the whitelist."""
-        if src_ip is None or not self._whitelist_networks:
+        from the whitelist, comparing IPv4 with IPv4 and IPv6 with IPv6."""
+        if src_ip is None:
             return False
-        try:
-            addr = ipaddress.ip_address(src_ip)
-        except ValueError:
-            return False
-        return any(addr in network for network in self._whitelist_networks)
+        return in_networks(src_ip, self._whitelist_networks)
 
     def handle_packet(self, packet: PacketInfo) -> None:
         """This is the callback the sniffer calls per packet. Runs it through
