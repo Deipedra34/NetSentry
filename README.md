@@ -2194,6 +2194,132 @@ CEF keys.
 
 ---
 
+## IPv6 Support
+
+NetSentry watches IPv4 and IPv6 traffic side by side. Every detector,
+enrichment, export and output handles both families, and IPv4 behaves
+exactly as before. Set `ipv6.enabled: false` to go back to IPv4-only
+capture (`ip or arp`); the default capture filter is `ip or ip6 or arp`.
+
+```yaml
+ipv6:
+  enabled: true
+  aggregate_prefix_length: 64   # 1-128; 128 turns aggregation off
+  block_prefix: false           # auto-block the aggregation prefix (/48 or longer only)
+  ndp_spoofing: {enabled: true, max_mac_changes: 1, window_seconds: 300, max_addresses_per_mac: 20, cooldown: 60}
+  rogue_ra: {enabled: true, trusted_routers: [], learn_trusted_router: true, learning_seconds: 120,
+             ra_flood_max: 30, ra_flood_window_seconds: 10, cooldown: 60}
+  rogue_dhcpv6: {enabled: true, trusted_servers: [], learn_trusted_server: true, learning_seconds: 120,
+                 alert_on_multiple_servers: true, server_window_seconds: 300, cooldown: 60}
+```
+
+### What the sniffer parses
+
+The sniffer (still the only module that imports Scapy) reads the IPv6
+header (hop limit, flow label), walks the extension header chain
+(hop-by-hop, routing, destination options, fragment) and finds the upper
+layer behind it: TCP (including TLS ClientHellos), UDP, DNS, ICMPv6,
+Neighbor Discovery, Router Advertisements and DHCPv6. The walk is bounded:
+a packet with more than 8 extension headers or more than 1024 bytes of
+them, or a truncated header, is skipped with a debug log line instead of
+being parsed. Fragments are marked as such; a non-first fragment has no
+upper-layer header, so it carries no ports. `ip_length` is the IPv6 payload length plus the 40-byte header, so
+traffic volumes are comparable across families. ICMPv6 echo requests (type
+128) count for ping sweep and ICMP flood detection.
+
+### Prefix aggregation
+
+An IPv6 host can use a new address from its /64 for every connection, so
+counting per address would let a scanner or flooder stay under every
+threshold. Port scan, SYN flood, traffic anomaly, brute force, ICMP, DNS
+query rate and ML anomaly detection therefore count public IPv6 sources
+per `/aggregate_prefix_length` prefix (default /64). An event from an
+aggregated source names both the prefix and the most active address, for
+example `...; source prefix 2606:4700:10:20::/64 (37 addresses seen, most
+active 2606:4700:10:20::9)`, and its `source_ip` is that most active
+address. Link-local, unique local and other non-public IPv6 sources are
+still counted per address, so busy LAN hosts are never lumped together.
+IPv4 sources are always counted per address. Every per-source table is
+capped (10,000 sources, least recently active dropped first) so random
+source addresses cannot exhaust memory.
+
+### Link-local attack detection
+
+Three detectors cover IPv6's link-local control plane. Their events are
+critical, ranked `high`, and go through notifications, PCAP export, GeoIP
+and threat intel, the whitelist, SIEM forwarding and the dashboard like
+every other event. Each has a cooldown per source and event type.
+
+| Event type | Attack | What raises it |
+|---|---|---|
+| `NDP_SPOOF` | Neighbor Discovery spoofing, the IPv6 counterpart of ARP spoofing (parasite6, Scapy). | An unsolicited Neighbor Advertisement with the Override flag that rebinds a known address to another MAC; more than `max_mac_changes` MAC changes for one address in `window_seconds`; or one MAC claiming more than `max_addresses_per_mac` addresses. Duplicate Address Detection probes from `::` are ignored. |
+| `ROGUE_RA` | A rogue router advertising itself (fake_router6) to become the default gateway, or announcing a router lifetime of 0 to cut hosts off. | A Router Advertisement from a router that isn't in `trusted_routers` (link-local addresses or MACs), the whitelist, or learned during the first `learning_seconds` when `trusted_routers` is empty. Lifetime 0 is called out in the details. |
+| `RA_FLOOD` | A Router Advertisement flood (flood_router26) that exhausts hosts' route and address tables. | More than `ra_flood_max` advertisements on the segment within `ra_flood_window_seconds`, trusted or not. |
+| `ROGUE_DHCPV6_SERVER` | A rogue DHCPv6 server handing out attacker-controlled DNS servers. | An ADVERTISE or REPLY from a server whose address and DUID aren't in `trusted_servers`, the whitelist, or learned; with nothing trusted, a second server answering within `server_window_seconds`. |
+
+**These attacks are only visible on the local segment.** NDP, Router
+Advertisements and DHCPv6 use link-local and multicast addresses that never
+cross a router, so NetSentry must capture on the same link (VLAN) as the
+hosts it protects. A sensor behind a router, or in Docker bridge mode, sees
+none of them. As with DHCP, set `trusted_routers` and `trusted_servers`
+explicitly in production: learning trusts whichever router or server is
+heard first, which could already be a rogue one.
+
+### Whitelists, private addresses and blocking
+
+- Whitelist and detector ignore lists take IPv4 and IPv6 addresses and CIDR
+  ranges mixed. An entry only ever matches its own family, an IPv4-mapped
+  address (`::ffff:192.0.2.1`) is treated as the IPv4 address it is, and a
+  zone ID (`fe80::1%eth0`) is ignored.
+- One shared definition of "private" covers both families. For IPv6 it adds
+  loopback, unspecified, link-local, unique local (`fc00::/7`), multicast
+  and the other non-global ranges. GeoIP and threat intel lookups skip them.
+- Automatic blocking uses `ip6tables` on Linux and `netsh` on Windows for
+  IPv6. An IPv6 source is never blocked if it is loopback, unspecified,
+  multicast, link-local, unique local or otherwise non-public, one of this
+  machine's own addresses or its gateway, or whitelisted. The same applies
+  to any prefix that contains one of them. With `ipv6.block_prefix: true`,
+  NetSentry blocks the source's aggregation prefix instead of the single
+  address, but only for a prefix of /48 or longer. Otherwise it falls back
+  to the address.
+- Manual blocks accept IPv6 addresses and prefixes up to /48. Zone IDs and
+  bracketed addresses are refused.
+
+### Output formats
+
+- Addresses are always written in canonical form (compressed, lower case),
+  and that is also how they are stored in the database. A query for an
+  address in any spelling finds its events.
+- Event details that name an address with a port write IPv6 as
+  `[2606:4700::1]:443`.
+- PCAP export file names replace each `:` with `-`
+  (`SYN_FLOOD_2606-4700--1_...pcap`), so they are valid on Windows.
+- SIEM: CEF puts IPv6 in `c6a2` (source) and `c6a3` (destination) instead of
+  `src`/`dst`. RFC 5424 and JSON carry the address as is, and ECS puts it in
+  `source.ip` / `destination.ip`.
+- The dashboard and the Blocked IPs page wrap long addresses instead of
+  cutting them off, with the full value shown on hover. The PDF report
+  splits a long address across lines within its table column.
+
+### Docker
+
+`docker-compose.yml` uses host networking, which is what gives the
+container the host's IPv6 addresses and link-local traffic; Docker's own
+IPv6 settings for bridge networks don't need to be changed. On Docker
+Desktop (Windows/macOS) "host" is Docker's VM, so neither IPv4 nor IPv6
+traffic of the physical machine is visible there.
+
+### Limitations
+
+- Captures from a sensor that is not on the same segment cannot see NDP, RA
+  or DHCPv6 attacks.
+- An ESP header ends the extension header chain (everything after it is
+  encrypted), so such packets are recorded without ports.
+- The ML feature vector is unchanged, so models trained before 3.4.0 still
+  load and score; aggregation only changes which packets a window counts.
+
+---
+
 ## DNS Tunneling Detection
 
 DNS tunneling encodes arbitrary data into DNS queries (and the responses to
