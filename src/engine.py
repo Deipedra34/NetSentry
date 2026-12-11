@@ -30,6 +30,7 @@ from src.detectors import (
     TrafficAnomalyDetector,
 )
 from src.geoip import GeoIPLookup
+from src.ipv6_detectors import NDPSpoofingDetector, RogueDHCPv6Detector, RogueRADetector
 from src.notifications import NotificationDispatcher
 from src.packet_info import PacketInfo
 from src.pcap_export import PcapExporter
@@ -53,6 +54,9 @@ DETECTOR_NAMES = (
     "dhcp",
     "beaconing",
     "exfiltration",
+    "ndp_spoofing",
+    "rogue_ra",
+    "rogue_dhcpv6",
 )
 
 
@@ -216,6 +220,43 @@ def build_detectors(config: Config, enabled: List[str] | None = None) -> List[De
                 ignore_destinations=config.exfiltration.ignore_destinations,
                 ignore_ports=config.exfiltration.ignore_ports,
                 cooldown=config.exfiltration.cooldown,
+            )
+        )
+    # the IPv6 link-local detectors only run with ipv6.enabled, even when
+    # named in --detectors
+    ipv6 = config.ipv6
+    if ipv6.enabled and wants("ndp_spoofing", ipv6.ndp_spoofing.enabled):
+        detectors.append(
+            NDPSpoofingDetector(
+                max_mac_changes=ipv6.ndp_spoofing.max_mac_changes,
+                window_seconds=ipv6.ndp_spoofing.window_seconds,
+                max_addresses_per_mac=ipv6.ndp_spoofing.max_addresses_per_mac,
+                cooldown=ipv6.ndp_spoofing.cooldown,
+                whitelist=config.whitelist,
+            )
+        )
+    if ipv6.enabled and wants("rogue_ra", ipv6.rogue_ra.enabled):
+        detectors.append(
+            RogueRADetector(
+                trusted_routers=ipv6.rogue_ra.trusted_routers,
+                learn_trusted_router=ipv6.rogue_ra.learn_trusted_router,
+                learning_seconds=ipv6.rogue_ra.learning_seconds,
+                ra_flood_max=ipv6.rogue_ra.ra_flood_max,
+                ra_flood_window_seconds=ipv6.rogue_ra.ra_flood_window_seconds,
+                cooldown=ipv6.rogue_ra.cooldown,
+                whitelist=config.whitelist,
+            )
+        )
+    if ipv6.enabled and wants("rogue_dhcpv6", ipv6.rogue_dhcpv6.enabled):
+        detectors.append(
+            RogueDHCPv6Detector(
+                trusted_servers=ipv6.rogue_dhcpv6.trusted_servers,
+                learn_trusted_server=ipv6.rogue_dhcpv6.learn_trusted_server,
+                learning_seconds=ipv6.rogue_dhcpv6.learning_seconds,
+                alert_on_multiple_servers=ipv6.rogue_dhcpv6.alert_on_multiple_servers,
+                server_window_seconds=ipv6.rogue_dhcpv6.server_window_seconds,
+                cooldown=ipv6.rogue_dhcpv6.cooldown,
+                whitelist=config.whitelist,
             )
         )
 
