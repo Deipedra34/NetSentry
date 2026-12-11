@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
 
+from src.addresses import DEFAULT_AGGREGATE_PREFIX_LENGTH, aggregation_key
 from src.packet_info import PacketInfo
 
 # Order matters. Each entry is (feature vector index) -> meaning:
@@ -43,6 +44,14 @@ FEATURE_NAMES: List[str] = [
     "syn_ratio",
 ]
 FEATURE_COUNT = len(FEATURE_NAMES)
+
+# IPv6: the vector deliberately has no "IP version" feature. Adding one
+# would change FEATURE_COUNT and every model trained before 3.4.0 would
+# refuse to score (scikit-learn checks the feature count). IPv6 traffic is
+# folded into the same eight features instead -- ICMPv6 and other non
+# TCP/UDP protocols count toward other_protocol_ratio, like ICMP -- and
+# public IPv6 sources are windowed per aggregation prefix (a /64 by
+# default), the same way the volume detectors count them.
 
 
 @dataclass
@@ -101,13 +110,28 @@ class SourceIPFeatureWindows:
     more) after the window started.
     """
 
-    def __init__(self, window_seconds: float, min_packets: int = 5) -> None:
+    # open windows kept at most, least recently active dropped first, so a
+    # flood of spoofed sources can't grow memory without bound
+    MAX_TRACKED_SOURCES = 10_000
+
+    def __init__(
+        self,
+        window_seconds: float,
+        min_packets: int = 5,
+        aggregate_prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH,
+    ) -> None:
         # min_packets -- windows with fewer packets than this are too sparse
         # to produce a meaningful feature vector, so they're dropped instead
         # of scored (a couple of stray packets isn't "traffic", it's noise).
         self.window_seconds = window_seconds
         self.min_packets = min_packets
+        self.aggregate_prefix_length = aggregate_prefix_length
         self._windows: Dict[str, _WindowAccumulator] = {}
+
+    def key(self, src_ip: str) -> str:
+        """The window key for a source: the address, or for a public IPv6
+        address its aggregation prefix."""
+        return aggregation_key(src_ip, self.aggregate_prefix_length)
 
     def add_packet(self, packet: PacketInfo) -> Optional[List[float]]:
         """Adds `packet` to its source IP's current window. Returns the
@@ -116,7 +140,8 @@ class SourceIPFeatureWindows:
         if not packet.src_ip:
             return None
 
-        window = self._windows.get(packet.src_ip)
+        key = self.key(packet.src_ip)
+        window = self._windows.pop(key, None)
         if window is not None and packet.timestamp - window.start >= self.window_seconds:
             vector = (
                 window.to_feature_vector(self.window_seconds)
@@ -129,7 +154,10 @@ class SourceIPFeatureWindows:
 
         if window is None:
             window = _WindowAccumulator(start=packet.timestamp)
-            self._windows[packet.src_ip] = window
+            if len(self._windows) >= self.MAX_TRACKED_SOURCES:
+                del self._windows[next(iter(self._windows))]
+        # re-inserted, so dict order doubles as least-recently-active-first
+        self._windows[key] = window
 
         window.add(packet)
         return vector

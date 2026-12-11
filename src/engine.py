@@ -141,6 +141,7 @@ def build_detectors(config: Config, enabled: List[str] | None = None) -> List[De
                 anomaly_score_threshold=config.ml_anomaly.anomaly_score_threshold,
                 feature_window_seconds=config.ml_anomaly.feature_window_seconds,
                 cooldown=config.ml_anomaly.cooldown,
+                aggregate_prefix_length=config.ipv6.aggregate_prefix_length,
             )
         )
     if wants("brute_force", config.brute_force.enabled):

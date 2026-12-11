@@ -810,6 +810,7 @@ class MLAnomalyDetector(Detector):
         anomaly_score_threshold: float = -0.5,
         feature_window_seconds: float = 10.0,
         cooldown: float = 60.0,
+        aggregate_prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH,
     ) -> None:
         self.model_path = model_path
         self.algorithm = algorithm
@@ -820,7 +821,10 @@ class MLAnomalyDetector(Detector):
         # loaded once at construction -- see src/config.py, no config-reload
         # mechanism exists anywhere else in NetSentry either
         self._bundle = _load_ml_model(model_path)
-        self._windows = ml_features.SourceIPFeatureWindows(feature_window_seconds)
+        # IPv6 sources are windowed per aggregate_prefix_length prefix
+        self._windows = ml_features.SourceIPFeatureWindows(
+            feature_window_seconds, aggregate_prefix_length=aggregate_prefix_length
+        )
         self._last_alert: Dict[str, float] = {}
 
     def process_packet(self, packet: PacketInfo) -> List[Event]:
@@ -842,12 +846,15 @@ class MLAnomalyDetector(Detector):
         if score >= self.anomaly_score_threshold:
             return []
 
-        last_alert = self._last_alert.get(source_ip, float("-inf"))
+        key = self._windows.key(source_ip)
+        last_alert = self._last_alert.get(key, float("-inf"))
         if packet.timestamp - last_alert < self.cooldown:
             return []
 
-        self._last_alert[source_ip] = packet.timestamp
+        _remember_alert(self._last_alert, key, packet.timestamp, ml_features.SourceIPFeatureWindows.MAX_TRACKED_SOURCES)
         details = self._describe(bundle, vector, score)
+        if key != source_ip:
+            details += f"; source prefix {key}"
         return [
             Event(
                 event_type=self.name,

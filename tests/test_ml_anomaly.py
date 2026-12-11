@@ -284,3 +284,58 @@ def test_random_forest_algorithm_scoring(tmp_path: Path) -> None:
         anomaly_events.extend(detector.process_packet(packet))
     assert len(anomaly_events) == 1
     assert anomaly_events[0].event_type == "ML_ANOMALY"
+
+
+# ---------------------------------------------------------------------------
+# IPv6
+# ---------------------------------------------------------------------------
+
+
+def test_feature_vector_length_is_unchanged_for_old_models() -> None:
+    # a model trained before IPv6 support expects exactly these eight
+    assert ml_features.FEATURE_COUNT == 8
+
+
+def test_model_trained_before_ipv6_support_scores_ipv6_traffic(tmp_path: Path) -> None:
+    from sklearn.ensemble import IsolationForest
+
+    # a bundle shaped like 3.3.0's scripts/train_ml_model.py output
+    model = IsolationForest(random_state=0, n_estimators=50).fit([[float(i % 7)] * 8 for i in range(50)])
+    path = tmp_path / "old_model.joblib"
+    joblib.dump({"algorithm": "isolation_forest", "model": model}, path)
+
+    detector = MLAnomalyDetector(model_path=str(path), anomaly_score_threshold=-10.0, feature_window_seconds=1.0)
+    assert detector._bundle is not None
+    events = []
+    for i in range(30):
+        packet = make_packet(timestamp=1.0 + i * 0.1, src_ip="2606:4700:2::1", dst_ip="2a00:1450::1",
+                             protocol="ICMPv6", src_port=None, dst_port=None, tcp_flags=None, icmp_type=128)
+        events += detector.process_packet(packet)
+    assert events == []  # scored without errors, nothing under -10
+
+
+def test_ipv6_sources_in_one_64_share_a_window() -> None:
+    windows = ml_features.SourceIPFeatureWindows(window_seconds=10.0, min_packets=1)
+    for i in range(5):
+        windows.add_packet(make_packet(timestamp=1.0 + i, src_ip=f"2606:4700:2::{i + 1:x}"))
+    windows.add_packet(make_packet(timestamp=1.0, src_ip="2606:4700:3::1"))
+    assert set(windows._windows) == {"2606:4700:2::/64", "2606:4700:3::/64"}
+    vector = windows.add_packet(make_packet(timestamp=20.0, src_ip="2606:4700:2::9"))
+    assert vector is not None
+    assert vector[0] == 0.5  # 5 packets over the 10s window
+
+
+def test_icmpv6_counts_as_other_protocol() -> None:
+    windows = ml_features.SourceIPFeatureWindows(window_seconds=10.0, min_packets=1)
+    windows.add_packet(make_packet(timestamp=1.0, src_ip="fe80::1", protocol="ICMPv6", tcp_flags=None))
+    vector = windows.add_packet(make_packet(timestamp=12.0, src_ip="fe80::1"))
+    assert vector is not None
+    assert vector[6] == 1.0
+
+
+def test_feature_windows_are_capped(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(ml_features.SourceIPFeatureWindows, "MAX_TRACKED_SOURCES", 25)
+    windows = ml_features.SourceIPFeatureWindows(window_seconds=10.0)
+    for i in range(200):
+        windows.add_packet(make_packet(timestamp=1.0, src_ip=f"2606:4700:{i:x}::1"))
+    assert len(windows._windows) <= 25
