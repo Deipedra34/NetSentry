@@ -305,8 +305,50 @@ exfiltration:
 #   ignore_ports: [873] # rsync
 #   cooldown: 900
 
+# IPv6 support (README.md "IPv6 Support"). With enabled: false NetSentry
+# captures IPv4 and ARP only, as before 3.4.0. IPv6 sources are counted per
+# aggregate_prefix_length prefix by the volume and scan detectors (port
+# scan, SYN flood, brute force, ICMP, DNS tunnel query rate), because one
+# attacker usually controls a whole /64 and can rotate through its
+# addresses; 128 counts every address on its own. block_prefix makes
+# automatic blocking block that prefix instead of the single address (only
+# for /48 or longer prefixes, and never one containing a protected address).
+ipv6:
+  enabled: true
+  aggregate_prefix_length: 64
+  block_prefix: false
+  # Neighbor Discovery spoofing, the IPv6 counterpart of ARP spoofing
+  ndp_spoofing:
+    enabled: true
+    max_mac_changes: 1 # MAC changes for one address tolerated within the window
+    window_seconds: 300
+    max_addresses_per_mac: 20 # distinct addresses one MAC may claim within the window
+    cooldown: 60
+  # Router Advertisements from untrusted routers, default-route kills and
+  # RA floods. Set trusted_routers explicitly for real deployments: learning
+  # trusts whichever router answers first, which may be a rogue one
+  rogue_ra:
+    enabled: true
+    trusted_routers: [] # link-local addresses (fe80::1) or MAC addresses
+    learn_trusted_router: true
+    learning_seconds: 120
+    ra_flood_max: 30 # Router Advertisements within the flood window
+    ra_flood_window_seconds: 10
+    cooldown: 60
+  # DHCPv6 Advertise/Reply messages from untrusted servers, the DHCPv6
+  # counterpart of the dhcp section (same learning caveat)
+  rogue_dhcpv6:
+    enabled: true
+    trusted_servers: [] # server addresses or DUIDs (hex)
+    learn_trusted_server: true
+    learning_seconds: 120
+    alert_on_multiple_servers: true
+    server_window_seconds: 300
+    cooldown: 60
+
 # IP whitelist: packets whose source IP matches an entry here skip detection
-# entirely. Entries can be exact IPs or CIDR ranges.
+# entirely. Entries can be exact IPs or CIDR ranges, IPv4 and IPv6 mixed
+# (an IPv4 entry only ever matches IPv4 sources, an IPv6 entry IPv6 ones).
 # whitelist:
 #   - "192.168.1.1"
 #   - "10.0.0.0/24"
