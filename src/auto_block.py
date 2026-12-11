@@ -32,8 +32,9 @@ import re
 import subprocess
 import time
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Union
+from typing import List, Optional
 
+from src.addresses import IPNetwork, in_networks, parse_networks
 from src.config import Config
 from src.database import BlockedIP, Database, Event
 from src.notifications import EVENT_SEVERITY, SEVERITY_LEVELS
@@ -122,11 +123,10 @@ def run_firewall_command(command: List[str]) -> Optional[str]:
     return None
 
 
-def _parse_whitelist(entries: List[str]) -> List[Union[ipaddress.IPv4Network, ipaddress.IPv6Network]]:
-    """Same idea as engine._parse_whitelist -- exact IPs or CIDR ranges,
-    strict=False so a bare host IP doesn't blow up for not being a network
-    address."""
-    return [ipaddress.ip_network(entry, strict=False) for entry in entries]
+def _parse_whitelist(entries: List[str]) -> List[IPNetwork]:
+    """Same as engine._parse_whitelist -- exact IPs or CIDR ranges, IPv4
+    and IPv6 mixed, parsed by src/addresses.py (invalid entries skipped)."""
+    return parse_networks(entries, "whitelist")
 
 
 def _is_private_or_local(ip_str: str) -> bool:
@@ -167,13 +167,7 @@ class AutoBlocker:
         TrafficAnomalyDetector reports whichever IP was busiest in the
         window, not necessarily the packet that closed it) -- so this is a
         hard rule, not just relying on the engine having filtered upstream."""
-        if not self._whitelist_networks:
-            return False
-        try:
-            addr = ipaddress.ip_address(source_ip)
-        except ValueError:
-            return False
-        return any(addr in network for network in self._whitelist_networks)
+        return in_networks(source_ip, self._whitelist_networks)
 
     def maybe_block(self, event: Event) -> None:
         """Applies a firewall block for event.source_ip if auto_block is

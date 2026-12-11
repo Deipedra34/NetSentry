@@ -32,6 +32,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from src.addresses import in_networks
 from src.auto_block import _parse_whitelist
 from src.config import Config
 from src.database import Database, Event, ThreatIntelResult
@@ -204,13 +205,7 @@ class ThreatIntelLookup:
         """Checked against the event's source_ip independently of the
         engine's packet-level filtering -- see AutoBlocker._is_whitelisted
         for why the two can differ."""
-        if not self._whitelist_networks:
-            return False
-        try:
-            addr = ipaddress.ip_address(source_ip)
-        except ValueError:
-            return False
-        return any(addr in network for network in self._whitelist_networks)
+        return in_networks(source_ip, self._whitelist_networks)
 
     def _get_fresh_cached(self, ip: str, now: float) -> Optional[ThreatIntelResult]:
         """The cached result for ip if it's younger than cache_ttl_hours,

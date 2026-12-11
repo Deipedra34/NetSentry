@@ -22,6 +22,7 @@ from typing import Any, Callable, Deque, Dict, FrozenSet, List, Optional, Tuple,
 import joblib
 
 from src import ml_features
+from src.addresses import in_networks, parse_networks
 from src.database import Event
 from src.packet_info import PacketInfo
 from src.utils import to_datetime
@@ -1168,9 +1169,7 @@ class DHCPDetector(Detector):
         self.alert_on_multiple_servers = alert_on_multiple_servers
         self.server_window_seconds = server_window_seconds
         self.cooldown = cooldown
-        self._whitelist_networks = [
-            ipaddress.ip_network(entry, strict=False) for entry in (whitelist or [])
-        ]
+        self._whitelist_networks = parse_networks(whitelist, "whitelist")
         # the server trusted by learning mode, if any
         self.learned_server: Optional[str] = None
         # learning window closes this long after the first packet seen
@@ -1269,11 +1268,7 @@ class DHCPDetector(Detector):
     def _is_trusted(self, server: str) -> bool:
         if server in self.trusted_servers or server == self.learned_server:
             return True
-        try:
-            addr = ipaddress.ip_address(server)
-        except ValueError:
-            return False
-        return any(addr in network for network in self._whitelist_networks)
+        return in_networks(server, self._whitelist_networks)
 
     def _check_server(self, packet: PacketInfo) -> List[Event]:
         server = _normalize_ip(packet.dhcp_server_id or packet.src_ip or "")
@@ -1421,9 +1416,7 @@ class BeaconingDetector(Detector):
             int(port)
             for port in (ignore_ports if ignore_ports is not None else [53, 123, 67, 68, 5353, 1900])
         }
-        self._ignore_networks = [
-            ipaddress.ip_network(entry, strict=False) for entry in (ignore_destinations or [])
-        ]
+        self._ignore_networks = parse_networks(ignore_destinations, "beaconing.ignore_destinations")
         self.include_internal = include_internal
         self.evaluate_every_seconds = evaluate_every_seconds
         self.cooldown = cooldown
@@ -1477,7 +1470,7 @@ class BeaconingDetector(Detector):
             return False
         if not self.include_internal and _is_internal(src) and _is_internal(dst):
             return False
-        return not any(dst in network for network in self._ignore_networks)
+        return not in_networks(dst, self._ignore_networks)
 
     def process_packet(self, packet: PacketInfo) -> List[Event]:
         """Records a new connection for this packet's triple and, at most
@@ -1696,9 +1689,7 @@ class ExfiltrationDetector(Detector):
         self.baseline_enabled = baseline_enabled
         self.baseline_multiplier = baseline_multiplier
         self.baseline_min_samples = baseline_min_samples
-        self._ignore_networks = [
-            ipaddress.ip_network(entry, strict=False) for entry in (ignore_destinations or [])
-        ]
+        self._ignore_networks = parse_networks(ignore_destinations, "exfiltration.ignore_destinations")
         self.ignore_ports = {int(port) for port in (ignore_ports or [])}
         self.cooldown = cooldown
         # internal src_ip -> state, least recently active first
@@ -1713,7 +1704,7 @@ class ExfiltrationDetector(Detector):
         external end."""
         if packet.src_port in self.ignore_ports or packet.dst_port in self.ignore_ports:
             return True
-        return any(external in network for network in self._ignore_networks)
+        return in_networks(external, self._ignore_networks)
 
     def process_packet(self, packet: PacketInfo) -> List[Event]:
         """Adds an outbound packet's bytes to its source host's window and
