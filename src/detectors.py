@@ -311,19 +311,28 @@ class DosDetector(Detector):
 
     name = "SYN_FLOOD"
 
+    # same bounded-memory cap as PortScanDetector
+    MAX_TRACKED_SOURCES = 10_000
+    # SYN timestamps kept per source; counts saturate here
+    MAX_SYNS_PER_SOURCE = 100_000
+
     def __init__(
         self,
         syn_threshold: int = 100,
         time_window: float = 5.0,
         cooldown: float = 30.0,
+        aggregate_prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH,
     ) -> None:
         # syn_threshold SYNs within time_window secs from one ip = flood alert.
         # cooldown keeps us from re-firing every packet once we're over threshold
         self.syn_threshold = syn_threshold
         self.time_window = time_window
         self.cooldown = cooldown
-        # src_ip -> deque of SYN packet timestamps
-        self._syn_times: Dict[str, Deque[float]] = defaultdict(deque)
+        # IPv6 sources are counted per aggregate_prefix_length prefix
+        self._sources = _SourceAggregator(aggregate_prefix_length)
+        self._max_syns = max(self.MAX_SYNS_PER_SOURCE, syn_threshold)
+        # source key -> deque of SYN packet timestamps
+        self._syn_times: Dict[str, Deque[float]] = {}
         self._last_alert: Dict[str, float] = {}
 
     def process_packet(self, packet: PacketInfo) -> List[Event]:
@@ -333,7 +342,10 @@ class DosDetector(Detector):
             return []
 
         now = packet.timestamp
-        times = self._syn_times[packet.src_ip]
+        key = self._sources.key(packet.src_ip)
+        times = _bounded_get(
+            self._syn_times, key, lambda: deque(maxlen=self._max_syns), self.MAX_TRACKED_SOURCES
+        )
         times.append(now)
 
         cutoff = now - self.time_window
@@ -343,20 +355,21 @@ class DosDetector(Detector):
         if len(times) < self.syn_threshold:
             return []
 
-        last_alert = self._last_alert.get(packet.src_ip, float("-inf"))
+        last_alert = self._last_alert.get(key, float("-inf"))
         if now - last_alert < self.cooldown:
             return []
 
-        self._last_alert[packet.src_ip] = now
+        _remember_alert(self._last_alert, key, now, self.MAX_TRACKED_SOURCES)
+        source_ip, prefix_note = self._sources.source(key, packet.src_ip)
         rate = len(times) / self.time_window
         details = (
             f"{len(times)} SYN packets within {self.time_window:.0f}s "
-            f"(~{rate:.1f} SYN/s, threshold: {self.syn_threshold})"
+            f"(~{rate:.1f} SYN/s, threshold: {self.syn_threshold}){prefix_note}"
         )
         return [
             Event(
                 event_type=self.name,
-                source_ip=packet.src_ip,
+                source_ip=source_ip,
                 details=details,
                 timestamp=to_datetime(now),
             )
@@ -382,6 +395,7 @@ class TrafficAnomalyDetector(Detector):
         baseline_windows: int = 6,
         multiplier: float = 3.0,
         min_baseline_samples: int = 3,
+        aggregate_prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH,
     ) -> None:
         # window_seconds = how big each measurement bucket is.
         # baseline_windows = how many past buckets we average together.
@@ -397,7 +411,9 @@ class TrafficAnomalyDetector(Detector):
 
         self._window_start: Optional[float] = None
         self._window_count = 0
+        # the window's packets per source key (IPv6 sources per prefix)
         self._window_ip_counts: Counter = Counter()
+        self._sources = _SourceAggregator(aggregate_prefix_length)
         self._baseline: Deque[int] = deque(maxlen=baseline_windows)
 
     def process_packet(self, packet: PacketInfo) -> List[Event]:
@@ -415,7 +431,7 @@ class TrafficAnomalyDetector(Detector):
 
         self._window_count += 1
         if packet.src_ip:
-            self._window_ip_counts[packet.src_ip] += 1
+            self._window_ip_counts[self._sources.key(packet.src_ip)] += 1
 
         return events
 
@@ -429,15 +445,16 @@ class TrafficAnomalyDetector(Detector):
         if len(self._baseline) >= self.min_baseline_samples:
             baseline_avg = sum(self._baseline) / len(self._baseline)
             if baseline_avg > 0 and count > self.multiplier * baseline_avg:
-                top_ip, top_count = (
+                top_key, top_count = (
                     self._window_ip_counts.most_common(1)[0]
                     if self._window_ip_counts
                     else ("unknown", 0)
                 )
+                top_ip, prefix_note = self._sources.source(top_key, top_key)
                 details = (
                     f"{count} packets in {self.window_seconds:.0f}s window exceeds "
                     f"{self.multiplier}x baseline average ({baseline_avg:.1f} packets); "
-                    f"top source: {top_ip} ({top_count} packets)"
+                    f"top source: {top_ip} ({top_count} packets){prefix_note}"
                 )
                 events.append(
                     Event(

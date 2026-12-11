@@ -83,3 +83,22 @@ def test_top_source_ip_reported_in_spike() -> None:
     )
     assert len(events) == 1
     assert events[0].source_ip == "10.0.0.99"
+
+
+def test_ipv6_spike_reports_the_prefix_and_most_active_address() -> None:
+    from src.detectors import TrafficAnomalyDetector
+    from tests.conftest import make_packet as packet
+
+    detector = TrafficAnomalyDetector(window_seconds=10.0, baseline_windows=3, multiplier=3.0, min_baseline_samples=3)
+    events = []
+    t = 0.0
+    for window in range(3):
+        for i in range(10):
+            events += detector.process_packet(packet(timestamp=window * 10.0 + i * 0.5, src_ip="10.0.0.9"))
+    t = 30.0
+    for i in range(200):
+        events += detector.process_packet(packet(timestamp=t + i * 0.04, src_ip=f"2606:4700:9::{i % 50 + 1:x}"))
+    events += detector.process_packet(packet(timestamp=45.0, src_ip="10.0.0.9"))
+    assert len(events) == 1
+    assert "2606:4700:9::/64" in events[0].details
+    assert events[0].source_ip.startswith("2606:4700:9::")

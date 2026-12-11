@@ -98,6 +98,7 @@ def build_detectors(config: Config, enabled: List[str] | None = None) -> List[De
                 syn_threshold=config.dos.syn_threshold,
                 time_window=config.dos.time_window,
                 cooldown=config.dos.cooldown,
+                aggregate_prefix_length=config.ipv6.aggregate_prefix_length,
             )
         )
     if wants("traffic_anomaly", config.traffic_anomaly.enabled):
@@ -107,6 +108,7 @@ def build_detectors(config: Config, enabled: List[str] | None = None) -> List[De
                 baseline_windows=config.traffic_anomaly.baseline_windows,
                 multiplier=config.traffic_anomaly.multiplier,
                 min_baseline_samples=config.traffic_anomaly.min_baseline_samples,
+                aggregate_prefix_length=config.ipv6.aggregate_prefix_length,
             )
         )
     if wants("dns_tunnel", config.dns_tunnel.enabled):
