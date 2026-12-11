@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.addresses import canonical_or_raw
+
 
 @dataclass
 class Event:
@@ -425,12 +427,14 @@ class Database:
 
     def log_event(self, event: Event) -> Event:
         """Saves the event, sets its id from the new row and hands back the
-        same object (mutated in place, not a copy)."""
+        same object (mutated in place, not a copy). The source IP is stored
+        in canonical form (src/addresses.py), so one IPv6 address is always
+        one string however it was written; anything else is stored as is."""
         with self._lock:
             cursor = self._conn.execute(
                 "INSERT INTO events (timestamp, source_ip, event_type, details) "
                 "VALUES (?, ?, ?, ?)",
-                (event.timestamp.isoformat(), event.source_ip, event.event_type, event.details),
+                (event.timestamp.isoformat(), canonical_or_raw(event.source_ip), event.event_type, event.details),
             )
             self._conn.commit()
             event.id = cursor.lastrowid
@@ -450,7 +454,8 @@ class Database:
         source_ip: Optional[str] = None,
     ) -> List[Event]:
         """Grabs events newest-first, optionally filtered by type and/or
-        source ip. limit caps how many rows come back."""
+        source ip (in any spelling: it's matched in canonical form). limit
+        caps how many rows come back."""
         query = "SELECT id, timestamp, source_ip, event_type, details FROM events"
         clauses: List[str] = []
         params: List[Any] = []
@@ -459,7 +464,7 @@ class Database:
             params.append(event_type)
         if source_ip:
             clauses.append("source_ip = ?")
-            params.append(source_ip)
+            params.append(canonical_or_raw(source_ip))
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY id DESC LIMIT ?"
@@ -675,7 +680,7 @@ class Database:
         with self._lock:
             row = self._conn.execute(
                 f"SELECT {_BLOCKED_IP_COLUMNS} FROM blocked_ips WHERE source_ip = ?",
-                (source_ip,),
+                (canonical_or_raw(source_ip),),
             ).fetchone()
         return _row_to_blocked_ip(row) if row else None
 
