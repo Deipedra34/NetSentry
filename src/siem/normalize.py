@@ -17,10 +17,10 @@ and test (only on the synthetic --siem-test event).
 
 from __future__ import annotations
 
-import ipaddress
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Mapping, Optional
 
+from src.addresses import parse_address
 from src.database import Event, ThreatIntelResult
 from src.packet_info import PacketInfo
 from src.siem.sanitize import MAX_DETAILS_LENGTH, clean_text
@@ -86,14 +86,12 @@ def _ip(value: Any) -> Optional[str]:
     """value as a normalized IP address string, or None if it isn't one --
     including the unspecified addresses (0.0.0.0, ::) detectors use when an
     event has no real IP, such as DHCP starvation from a client that has
-    no address yet."""
-    if not value:
+    no address yet. Canonical form from src/addresses.py: IPv6 compressed
+    and lower case, zone IDs dropped, IPv4-mapped addresses as IPv4."""
+    address = parse_address(value)
+    if address is None or address.is_unspecified:
         return None
-    try:
-        address = ipaddress.ip_address(str(value).strip())
-    except ValueError:
-        return None
-    return None if address.is_unspecified else str(address)
+    return str(address)
 
 
 def _port(value: Any) -> Optional[int]:

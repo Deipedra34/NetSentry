@@ -19,6 +19,7 @@ import urllib.request
 from email.message import EmailMessage
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.addresses import parse_address
 from src.config import Config
 from src.database import Event
 from src.webhooks.alert import TEST_DETAILS, Alert, event_title, test_alert
@@ -94,6 +95,17 @@ def _reason(exc: BaseException) -> str:
     text = str(exc) or exc.__class__.__name__
     text = re.sub(r"bot\d+:[A-Za-z0-9_-]+", "bot<token>", text)
     return text[:200]
+
+
+def _shown_source(source_ip: str) -> str:
+    """The source address as chat messages show it: canonical (so IPv6 is
+    compressed lower case), or nothing for an unspecified address (0.0.0.0,
+    ::, in any spelling) that detectors use when an event has no real
+    source. Text that isn't an address is passed through."""
+    address = parse_address(source_ip)
+    if address is None:
+        return (source_ip or "").strip()
+    return "" if address.is_unspecified else str(address)
 
 
 def _meets_min_severity(event_type: str, min_severity: str) -> bool:
@@ -176,7 +188,7 @@ class NotificationDispatcher:
             event_type=event.event_type,
             title=event_title(event.event_type),
             severity=EVENT_SEVERITY.get(event.event_type, SEVERITY_LEVELS[0]),
-            source_ip=event.source_ip if event.source_ip not in ("", "0.0.0.0", "::") else "",
+            source_ip=_shown_source(event.source_ip),
             timestamp=event.timestamp,
             details=event.details,
             country=self._country(event.source_ip),
