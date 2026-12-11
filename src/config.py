@@ -312,6 +312,88 @@ class ExfiltrationConfig:
 
 
 @dataclass
+class NdpSpoofingConfig:
+    """Thresholds for IPv6 Neighbor Discovery spoofing detection -- see
+    src/detectors.py (NDPSpoofingDetector), the IPv6 counterpart of ARP
+    spoofing detection."""
+
+    enabled: bool = True
+    # times the MAC claiming one IPv6 address may change within
+    # window_seconds before it alerts (an unsolicited Neighbor Advertisement
+    # overriding a known binding alerts on its own, whatever this says)
+    max_mac_changes: int = 1
+    window_seconds: int = 300
+    # distinct IPv6 addresses one MAC may claim within window_seconds -- a
+    # host's link-local, stable and temporary (privacy) addresses stay far
+    # below this
+    max_addresses_per_mac: int = 20
+    # seconds to wait before re-alerting on the same address / MAC, tracked
+    # separately per pattern
+    cooldown: float = 60.0
+
+
+@dataclass
+class RogueRaConfig:
+    """Thresholds for rogue IPv6 Router Advertisement detection -- see
+    src/detectors.py (RogueRADetector)."""
+
+    enabled: bool = True
+    # legitimate routers: link-local addresses (fe80::1) or MAC addresses
+    trusted_routers: List[str] = field(default_factory=list)
+    # with no trusted_routers, trust the first router seen in the first
+    # learning_seconds of capture -- never used when trusted_routers is set
+    learn_trusted_router: bool = True
+    learning_seconds: int = 120
+    # Router Advertisements (from any source) within ra_flood_window_seconds
+    # that count as an RA flood
+    ra_flood_max: int = 30
+    ra_flood_window_seconds: int = 10
+    # seconds to wait before re-alerting on the same router, tracked
+    # separately per event type
+    cooldown: float = 60.0
+
+
+@dataclass
+class RogueDhcpv6Config:
+    """Thresholds for rogue DHCPv6 server detection -- see src/detectors.py
+    (RogueDHCPv6Detector), the DHCPv6 counterpart of the dhcp section."""
+
+    enabled: bool = True
+    # legitimate DHCPv6 servers: their addresses (usually link-local) or
+    # server identifiers (DUIDs as hex, colons optional)
+    trusted_servers: List[str] = field(default_factory=list)
+    # with no trusted_servers, trust the first server seen in the first
+    # learning_seconds of capture -- never used when trusted_servers is set
+    learn_trusted_server: bool = True
+    learning_seconds: int = 120
+    # with nothing trusted (or learned), alert once more than one distinct
+    # server answers within server_window_seconds
+    alert_on_multiple_servers: bool = True
+    server_window_seconds: int = 300
+    # seconds to wait before re-alerting on the same server
+    cooldown: float = 60.0
+
+
+@dataclass
+class Ipv6Config:
+    """IPv6 support -- see README.md "IPv6 Support". With enabled off,
+    NetSentry captures and analyses IPv4 and ARP only, as before 3.4.0."""
+
+    enabled: bool = True
+    # IPv6 sources are counted per prefix of this length by the volume and
+    # scan detectors (port scan, SYN flood, brute force, ICMP, DNS tunnel
+    # query rate), since one attacker usually controls a whole /64; 128
+    # counts every address on its own
+    aggregate_prefix_length: int = 64
+    # automatic blocking of an IPv6 source blocks its aggregation prefix
+    # instead of the single address (only for prefixes of /48 or longer)
+    block_prefix: bool = False
+    ndp_spoofing: NdpSpoofingConfig = field(default_factory=NdpSpoofingConfig)
+    rogue_ra: RogueRaConfig = field(default_factory=RogueRaConfig)
+    rogue_dhcpv6: RogueDhcpv6Config = field(default_factory=RogueDhcpv6Config)
+
+
+@dataclass
 class DatabaseConfig:
     """SQLite event database settings."""
 
@@ -674,6 +756,7 @@ class Config:
     dhcp: DhcpConfig = field(default_factory=DhcpConfig)
     beaconing: BeaconingConfig = field(default_factory=BeaconingConfig)
     exfiltration: ExfiltrationConfig = field(default_factory=ExfiltrationConfig)
+    ipv6: Ipv6Config = field(default_factory=Ipv6Config)
     # source IPs/CIDR ranges that skip detection entirely, see src/engine.py
     whitelist: List[str] = field(default_factory=list)
     database: DatabaseConfig = field(default_factory=DatabaseConfig)
@@ -850,6 +933,23 @@ def parse_siem_destinations(entries: Any) -> Tuple[List[SiemDestinationConfig], 
         names.add(destination.name)
         destinations.append(destination)
     return destinations, errors
+
+
+def check_ipv6_config(config: Config) -> List[str]:
+    """Resets ipv6 settings that can't be used to their defaults, returning
+    one warning per setting reset (main.py logs them at startup). Only
+    aggregate_prefix_length needs this: any other bad value fails the way
+    the other detector sections' bad values do."""
+    warnings: List[str] = []
+    length = config.ipv6.aggregate_prefix_length
+    if isinstance(length, bool) or not isinstance(length, int) or not 1 <= length <= 128:
+        default = Ipv6Config().aggregate_prefix_length
+        warnings.append(
+            f"ipv6.aggregate_prefix_length must be a whole number from 1 to 128, not {length!r}; "
+            f"using {default}"
+        )
+        config.ipv6.aggregate_prefix_length = default
+    return warnings
 
 
 def load_config(path: str | Path | None) -> Config:

@@ -11,7 +11,7 @@
 **NetSentry** is a lightweight, Python-based Network Intrusion Detection
 System (NIDS). It watches live network traffic with [Scapy](https://scapy.net/),
 detects common attack patterns in real time, logs them to a local SQLite
-database, and surfaces them on a self-refreshing Flask dashboard.
+database, and surfaces them on a self-refreshing Flask dashboardd.
 
 > ⚠️ **Legal / ethical disclaimer**
 >
