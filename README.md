@@ -624,7 +624,8 @@ python main.py --help
 -i, --interface       Network interface(s) to capture on (space-separated for multiple)
 -c, --config          Path to YAML config file (default: config.yaml)
 --detectors            Comma-separated detector names to enable
---bpf-filter            BPF filter for capture (default: "ip or arp")
+--bpf-filter            BPF filter for capture (default: "ip or ip6 or arp", or
+                        "ip or arp" with ipv6.enabled: false)
 --web                   Also start the dashboard alongside capture
 --web-only              Only run the dashboard (no capture)
 --list-interfaces       List available interfaces and exit
@@ -906,13 +907,18 @@ Dashboard authentication protects the web dashboard, not the machine it runs on:
 
 Packets from trusted source IPs can be excluded from detection entirely by
 listing them under `whitelist` in `config.yaml`. Entries can be exact IPs or
-CIDR ranges:
+CIDR ranges, IPv4 and IPv6 mixed:
 
 ```yaml
 whitelist:
   - "192.168.1.1"
   - "10.0.0.0/24"
+  - "2606:4700:10::/48"
 ```
+
+An IPv4 entry only matches IPv4 sources and an IPv6 entry only IPv6 ones;
+an IPv4-mapped source (`::ffff:192.168.1.1`) matches as the IPv4 address it
+is. Invalid entries are skipped with a warning.
 
 Any packet whose source IP matches an entry (exact match or falls inside a
 CIDR range) skips every detector — nothing is logged or alerted on for it.
