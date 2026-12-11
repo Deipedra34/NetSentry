@@ -155,6 +155,7 @@ def build_detectors(config: Config, enabled: List[str] | None = None) -> List[De
                 per_service_thresholds=config.brute_force.per_service_thresholds,
                 multi_target_threshold=config.brute_force.multi_target_threshold,
                 cooldown=config.brute_force.cooldown,
+                aggregate_prefix_length=config.ipv6.aggregate_prefix_length,
             )
         )
     if wants("icmp", config.icmp.enabled):

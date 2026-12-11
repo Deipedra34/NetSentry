@@ -26,6 +26,7 @@ from src.addresses import (
     DEFAULT_AGGREGATE_PREFIX_LENGTH,
     aggregation_key,
     canonical,
+    format_endpoint,
     in_networks,
     is_public_address,
     parse_networks,
@@ -951,8 +952,11 @@ class BruteForceDetector(Detector):
         per_service_thresholds: Optional[Dict[str, int]] = None,
         multi_target_threshold: int = 20,
         cooldown: float = 60.0,
+        aggregate_prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH,
     ) -> None:
-        # monitored_ports maps service name -> port or list of ports
+        # monitored_ports maps service name -> port or list of ports. IPv6
+        # sources are counted per aggregate_prefix_length prefix
+        self._sources = _SourceAggregator(aggregate_prefix_length)
         self.max_attempts = max_attempts
         self.window_seconds = window_seconds
         self.multi_target_threshold = multi_target_threshold
@@ -1002,13 +1006,14 @@ class BruteForceDetector(Detector):
         now = packet.timestamp
         cutoff = now - self.window_seconds
         target = (packet.dst_ip, packet.dst_port)
+        source = self._sources.key(packet.src_ip)
 
-        attempts = self._touch(self._attempts, (packet.src_ip, *target))
+        attempts = self._touch(self._attempts, (source, *target))
         attempts.append(now)
         while attempts and attempts[0] < cutoff:
             attempts.popleft()
 
-        source_attempts = self._touch(self._source_attempts, packet.src_ip)
+        source_attempts = self._touch(self._source_attempts, source)
         source_attempts.append((now, target, service))
         while source_attempts and source_attempts[0][0] < cutoff:
             source_attempts.popleft()
@@ -1018,13 +1023,13 @@ class BruteForceDetector(Detector):
         if len(attempts) >= threshold:
             details = (
                 f"{service} brute force: {len(attempts)} attempts to "
-                f"{packet.dst_ip}:{packet.dst_port} in {self.window_seconds:.0f}s "
+                f"{format_endpoint(packet.dst_ip, packet.dst_port)} in {self.window_seconds:.0f}s "
                 f"(threshold: {threshold}); pattern: single-target"
             )
         elif len(targets) >= 2 and len(source_attempts) >= self.multi_target_threshold:
             services = sorted({s for _, _, s in source_attempts})
             listed = sorted(targets)[: self.MAX_LISTED_TARGETS]
-            target_list = ", ".join(f"{ip}:{port}" for ip, port in listed)
+            target_list = ", ".join(format_endpoint(ip, port) for ip, port in listed)
             if len(targets) > len(listed):
                 target_list += ", ..."
             details = (
@@ -1036,19 +1041,17 @@ class BruteForceDetector(Detector):
         else:
             return []
 
-        last_alert = self._last_alert.get(packet.src_ip, float("-inf"))
+        last_alert = self._last_alert.get(source, float("-inf"))
         if now - last_alert < self.cooldown:
             return []
 
-        self._last_alert.pop(packet.src_ip, None)
-        if len(self._last_alert) >= self.MAX_TRACKED_KEYS:
-            del self._last_alert[next(iter(self._last_alert))]
-        self._last_alert[packet.src_ip] = now
+        _remember_alert(self._last_alert, source, now, self.MAX_TRACKED_KEYS)
+        source_ip, prefix_note = self._sources.source(source, packet.src_ip)
         return [
             Event(
                 event_type=self.name,
-                source_ip=packet.src_ip,
-                details=details,
+                source_ip=source_ip,
+                details=details + prefix_note,
                 timestamp=to_datetime(now),
             )
         ]

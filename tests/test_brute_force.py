@@ -143,3 +143,54 @@ def test_tracked_keys_are_capped() -> None:
         )
     assert len(detector._attempts) <= 100
     assert len(detector._source_attempts) <= 100
+
+
+# --- IPv6 ---------------------------------------------------------------
+
+
+def _ssh6(t: float, src: str, dst: str = "2a00:1450::22") -> object:
+    return make_packet(timestamp=t, src_ip=src, dst_ip=dst, dst_port=22, tcp_flags="S")
+
+
+def test_ipv6_single_target_uses_bracketed_endpoint() -> None:
+    detector = BruteForceDetector(max_attempts=5)
+    events = []
+    for i in range(6):
+        events += detector.process_packet(_ssh6(100.0 + i, "2606:4700:5::1"))  # type: ignore[arg-type]
+    assert len(events) == 1
+    assert "[2a00:1450::22]:22" in events[0].details
+    assert events[0].source_ip == "2606:4700:5::1"
+
+
+def test_ipv6_normal_logins_do_not_alert() -> None:
+    detector = BruteForceDetector(max_attempts=5)
+    events = []
+    for i in range(3):
+        events += detector.process_packet(_ssh6(100.0 + i * 30, "2606:4700:5::1"))  # type: ignore[arg-type]
+    assert events == []
+
+
+def test_ipv6_guesses_from_rotating_addresses_are_one_source() -> None:
+    detector = BruteForceDetector(max_attempts=5)
+    events = []
+    for i in range(6):
+        events += detector.process_packet(_ssh6(100.0 + i, f"2606:4700:5::{i + 1:x}"))  # type: ignore[arg-type]
+    assert len(events) == 1
+    assert "2606:4700:5::/64" in events[0].details
+
+
+def test_ipv6_different_64s_are_separate() -> None:
+    detector = BruteForceDetector(max_attempts=5)
+    events = []
+    for i in range(6):
+        events += detector.process_packet(_ssh6(100.0 + i, f"2606:4700:5:{i:x}::1"))  # type: ignore[arg-type]
+    assert events == []
+
+
+def test_ipv6_multi_target_lists_bracketed_targets() -> None:
+    detector = BruteForceDetector(max_attempts=100, multi_target_threshold=6)
+    events = []
+    for i in range(6):
+        events += detector.process_packet(_ssh6(100.0 + i, "2606:4700:5::1", f"2a00:1450::{i + 1:x}"))  # type: ignore[arg-type]
+    assert len(events) == 1
+    assert "[2a00:1450::1]:22" in events[0].details
