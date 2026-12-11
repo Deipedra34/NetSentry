@@ -24,6 +24,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from src.addresses import canonical
 from src.config import Config
 from src.database import Database, Event
 from src.threat_intel import _is_lookup_candidate
@@ -137,6 +138,8 @@ class GeoIPLookup:
         it. Never raises."""
         if not self.enabled or not ip or not _is_lookup_candidate(ip):
             return None
+        # the databases cover IPv4 and IPv6; always ask in canonical form
+        ip = canonical(ip) or ip
         parts = []
         for reader, describe in (
             (self._location_reader, _describe_location),
@@ -161,6 +164,7 @@ class GeoIPLookup:
         raises."""
         if not self.enabled or not ip or not _is_lookup_candidate(ip):
             return {}
+        ip = canonical(ip) or ip
         found: Dict[str, Any] = {}
         try:
             if self._location_reader is not None:

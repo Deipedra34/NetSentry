@@ -280,3 +280,42 @@ def test_locate_never_raises(tmp_path: Path, in_memory_db: Database) -> None:
     assert lookup._location_reader is not None
     lookup._location_reader.get.side_effect = ValueError("corrupt database")
     assert lookup.locate(PUBLIC_IP) == {}
+
+
+# --- IPv6 ---------------------------------------------------------------
+
+IPV6_LOCATIONS: Dict[str, Any] = {
+    "2a01:4f8::1": {
+        "city": {"names": {"en": "Falkenstein"}},
+        "country": {"iso_code": "DE", "names": {"en": "Germany"}},
+    }
+}
+
+
+def _ipv6_lookup(tmp_path: Path, database: Database) -> GeoIPLookup:
+    location_file = tmp_path / "city6.mmdb"
+    location_file.write_bytes(b"")
+    config = Config()
+    config.geoip.enabled = True
+    config.geoip.database_path = str(location_file)
+    with patch("maxminddb.open_database", return_value=_fake_reader(IPV6_LOCATIONS)):
+        return GeoIPLookup(config, database)
+
+
+def test_ipv6_address_is_looked_up(tmp_path: Path, in_memory_db: Database) -> None:
+    lookup = _ipv6_lookup(tmp_path, in_memory_db)
+    assert lookup.describe("2a01:4f8::1") == "Falkenstein, Germany (DE)"
+    assert lookup.locate("2a01:4f8::1")["country_iso_code"] == "DE"
+
+
+def test_ipv6_lookup_uses_the_canonical_form(tmp_path: Path, in_memory_db: Database) -> None:
+    lookup = _ipv6_lookup(tmp_path, in_memory_db)
+    assert lookup.describe("2A01:04F8:0000:0000:0000:0000:0000:0001") == "Falkenstein, Germany (DE)"
+
+
+@pytest.mark.parametrize("ip", ["fe80::1", "fd00::1", "::1", "ff02::1", "2001:db8::1", "::"])
+def test_non_global_ipv6_is_never_looked_up(tmp_path: Path, in_memory_db: Database, ip: str) -> None:
+    lookup = _ipv6_lookup(tmp_path, in_memory_db)
+    assert lookup.describe(ip) is None
+    assert lookup.locate(ip) == {}
+    lookup._location_reader.get.assert_not_called()  # type: ignore[union-attr]
