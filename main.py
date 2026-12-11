@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from src.auto_block import AutoBlocker
-from src.config import Config, load_config
+from src.config import Config, check_ipv6_config, load_config
 from src.database import Database
 from src.engine import DETECTOR_NAMES, DetectionEngine, build_detectors
 from src.geoip import GeoIPLookup
@@ -614,6 +614,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return run_notify_test(config)
 
     logger.info("NetSentry starting up")
+    for warning in check_ipv6_config(config):
+        logger.warning(warning)
 
     if config.auto_block.enabled:
         if config.auto_block.dry_run:
