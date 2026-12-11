@@ -22,7 +22,6 @@ and whitelisted IPs are never looked up.
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import time
@@ -32,7 +31,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from src.addresses import in_networks
+from src.addresses import in_networks, is_public_address
 from src.auto_block import _parse_whitelist
 from src.config import Config
 from src.database import Database, Event, ThreatIntelResult
@@ -53,13 +52,10 @@ VIRUSTOTAL = "virustotal"
 
 def _is_lookup_candidate(ip_str: str) -> bool:
     """True only for publicly routable unicast addresses -- loopback,
-    RFC1918, link-local, reserved etc. (and unparseable input) are never
-    worth spending API quota on."""
-    try:
-        addr = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return False
-    return addr.is_global and not addr.is_multicast
+    RFC1918, link-local, unique local, reserved etc. (and unparseable
+    input) are never worth spending API quota on. An IPv4-mapped IPv6
+    address counts as the IPv4 address it carries."""
+    return is_public_address(ip_str)
 
 
 class _LookupFailed(Exception):

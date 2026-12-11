@@ -22,7 +22,7 @@ from typing import Any, Callable, Deque, Dict, FrozenSet, List, Optional, Tuple,
 import joblib
 
 from src import ml_features
-from src.addresses import in_networks, parse_networks
+from src.addresses import in_networks, is_public_address, parse_networks
 from src.database import Event
 from src.packet_info import PacketInfo
 from src.utils import to_datetime
@@ -1330,8 +1330,9 @@ def _is_internal(addr: Union[ipaddress.IPv4Address, ipaddress.IPv6Address]) -> b
     """True for anything that isn't a public unicast address: RFC1918,
     loopback, link-local, CGNAT, documentation ranges, broadcast and
     multicast (Python counts multicast as global, but mDNS/SSDP-style
-    chatter never leaves the local network)."""
-    return addr.is_multicast or not addr.is_global
+    chatter never leaves the local network), and for IPv6 unique local and
+    link-local addresses -- the shared definition from src/addresses.py."""
+    return not is_public_address(addr)
 
 
 def _format_span(seconds: float) -> str:
