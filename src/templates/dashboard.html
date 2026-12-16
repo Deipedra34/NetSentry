@@ -708,9 +708,13 @@ function refreshDashboard() {
 // status); the events table, cards and charts are refreshed when events
 // arrive (scheduleLiveRefresh). Without the stream, everything is polled.
 let liveStreamHealthy = false;
+// the stream was closed because the tab has been hidden for a while: it
+// reconnects (and catches up) when the tab is shown again, so polling
+// everything in the background would be wasted
+let liveStreamIdle = false;
 
 function periodicRefresh() {
-  if (liveStreamHealthy) {
+  if (liveStreamHealthy || liveStreamIdle) {
     refreshBlockedIps();
     refreshSiem();
   } else {
@@ -1056,29 +1060,158 @@ function liveOnHello(message) {
 // the session ended (expired, idle, signed out, account disabled): stop the
 // stream and go to the sign-in page, as the rest of the dashboard does on a 401
 function liveOnAuth() {
-  if (liveSource) liveSource.close();
+  liveClose();
   window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname);
 }
 
+// --- connection, failures, fallback to polling, hidden tabs --------------------
+
+// failures in a row (errors, or no hello in time) before falling back to polling
+const LIVE_MAX_FAILURES = 3;
+// a stream that opens but sends nothing is being held back (a buffering proxy)
+const LIVE_HELLO_TIMEOUT_MS = 10000;
+// while polling instead, try the stream again this often
+const LIVE_FALLBACK_RETRY_MS = 120000;
+// a tab hidden this long gives its connection back
+const LIVE_HIDDEN_CLOSE_MS = 60000;
+
 let liveSource = null;
+let liveFailures = 0;
+let liveHelloTimer = null;
+let liveRetryTimer = null;
+let liveHiddenTimer = null;
+// the id of the last event (or summary) received: digits only, checked below
+let liveLastId = null;
+
+function liveRememberId(id) {
+  const text = String(id ?? "");
+  if (/^[0-9]{1,19}$/.test(text)) liveLastId = text;
+}
+
+// A new EventSource can't send Last-Event-ID itself, so a stream this page
+// reopens (after a hidden tab or a fallback) passes the id as a number in
+// ?last_event_id=. Nothing else from the stream ever goes into a URL.
+function liveStreamUrl() {
+  return liveLastId === null ? "/api/stream" : "/api/stream?last_event_id=" + liveLastId;
+}
+
+function liveShowNotice(text) {
+  const el = document.getElementById("live-notice");
+  el.textContent = text;
+  el.hidden = false;
+}
+
+function liveHideNotice() {
+  const el = document.getElementById("live-notice");
+  el.hidden = true;
+  el.textContent = "";
+}
+
+function liveClose() {
+  if (liveSource) liveSource.close();
+  liveSource = null;
+  clearTimeout(liveHelloTimer);
+  liveHelloTimer = null;
+  liveStreamHealthy = false;
+}
+
+function liveFallback(reason) {
+  liveClose();
+  const seconds = Math.round(REFRESH_MS / 1000);
+  liveSetStatus("offline", `polling every ${seconds}s`);
+  liveShowNotice(
+    `Live updates aren't available (${reason}), so the dashboard refreshes every ${seconds} seconds ` +
+    "instead and tries the live stream again every two minutes."
+  );
+  clearTimeout(liveRetryTimer);
+  liveRetryTimer = setTimeout(() => {
+    // one more failure goes straight back to polling
+    liveFailures = LIVE_MAX_FAILURES - 1;
+    liveConnect();
+  }, LIVE_FALLBACK_RETRY_MS);
+}
+
+// one failure: fall back after too many, otherwise reconnect (the browser
+// does that itself while the stream is CONNECTING; a CLOSED stream -- the
+// server answered 401, 403, 429 or 503 -- is reopened here after a pause)
+function liveFailed(reason, closed) {
+  liveStreamHealthy = false;
+  liveFailures += 1;
+  if (closed) {
+    // signed out? the same check as every other request sends the browser to sign in
+    fetch("/api/stream/status").then((res) => checkSignedIn(res)).catch(() => {});
+  }
+  if (liveFailures >= LIVE_MAX_FAILURES) {
+    liveFallback(reason);
+    return;
+  }
+  liveSetStatus("reconnecting", reason);
+  if (closed) {
+    liveClose();
+    clearTimeout(liveRetryTimer);
+    liveRetryTimer = setTimeout(liveConnect, 3000 * liveFailures);
+  }
+}
 
 function liveConnect() {
-  if (!LIVE.enabled || typeof EventSource === "undefined") return;
-  liveSetStatus("connecting");
-  const source = new EventSource("/api/stream");
+  if (!LIVE.enabled) return;
+  if (typeof EventSource === "undefined") {
+    liveFallback("this browser can't receive server-sent events");
+    return;
+  }
+  liveClose();
+  clearTimeout(liveRetryTimer);
+  liveSetStatus(liveFailures ? "reconnecting" : "connecting");
+  const source = new EventSource(liveStreamUrl());
   liveSource = source;
-  source.addEventListener("hello", liveOnHello);
-  source.addEventListener("event", liveOnEvent);
-  source.addEventListener("summary", liveOnSummary);
+  const waitForHello = () => {
+    clearTimeout(liveHelloTimer);
+    liveHelloTimer = setTimeout(() => {
+      if (source === liveSource) liveFailed("no data arrived; a proxy may be buffering the stream", true);
+    }, LIVE_HELLO_TIMEOUT_MS);
+  };
+  waitForHello();
+  source.onopen = waitForHello;
+  source.addEventListener("hello", (message) => {
+    if (source !== liveSource) return;
+    clearTimeout(liveHelloTimer);
+    liveFailures = 0;
+    liveHideNotice();
+    liveOnHello(message);
+    const data = liveParse(message);
+    if (data && data.resync) liveRememberId(data.last_id);
+  });
+  source.addEventListener("event", (message) => {
+    liveRememberId(message.lastEventId);
+    liveOnEvent(message);
+  });
+  source.addEventListener("summary", (message) => {
+    liveRememberId(message.lastEventId);
+    liveOnSummary(message);
+  });
   source.addEventListener("dropped", liveOnDropped);
   source.addEventListener("auth", liveOnAuth);
   source.onerror = () => {
-    // until the stream is back, the timer polls everything again
-    liveStreamHealthy = false;
-    if (source.readyState === EventSource.CLOSED) liveSetStatus("offline");
-    else liveSetStatus("reconnecting");
+    if (source !== liveSource) return;
+    if (source.readyState === EventSource.CLOSED) liveFailed("the server refused the stream", true);
+    else liveFailed("connection lost", false);
   };
 }
+
+document.addEventListener("visibilitychange", () => {
+  clearTimeout(liveHiddenTimer);
+  if (document.hidden) {
+    liveHiddenTimer = setTimeout(() => {
+      if (!liveSource) return;
+      liveClose();
+      liveStreamIdle = true;
+      liveSetStatus("offline", "paused while this tab is hidden");
+    }, LIVE_HIDDEN_CLOSE_MS);
+  } else if (liveStreamIdle) {
+    liveStreamIdle = false;
+    liveConnect();
+  }
+});
 
 liveConnect();
 </script>
