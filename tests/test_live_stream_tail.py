@@ -4,6 +4,7 @@ read-only tail reader (src/live_stream/tail.py)."""
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any, List
 
@@ -165,7 +166,7 @@ def test_reader_reports_wal_mode(tmp_path: Path) -> None:
 
 def test_reader_does_not_change_the_journal_mode(file_db: Database) -> None:
     TailReader(file_db).events_after(0, 10)
-    with sqlite3.connect(file_db.path) as conn:
+    with closing(sqlite3.connect(file_db.path)) as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "delete"
 
 
