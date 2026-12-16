@@ -982,6 +982,61 @@ def check_ipv6_config(config: Config) -> List[str]:
     return warnings
 
 
+# live_stream setting -> (smallest, largest) safe value. Anything outside is
+# clamped to the nearest end; poll_interval_ms has the documented 250 ms
+# floor so the poller can never hammer the database.
+LIVE_STREAM_LIMITS: Dict[str, Tuple[int, int]] = {
+    "poll_interval_ms": (250, 60_000),
+    "heartbeat_seconds": (5, 300),
+    "max_clients": (1, 1000),
+    "max_clients_per_user": (1, 1000),
+    "max_clients_per_ip": (1, 1000),
+    "client_queue_size": (10, 10_000),
+    "max_events_per_second": (1, 1000),
+    "batch_size": (1, 1000),
+    "replay_on_connect": (0, 200),
+    "session_recheck_seconds": (1, 3600),
+}
+
+
+def validate_live_stream(settings: LiveStreamConfig) -> List[str]:
+    """Clamps unsafe live_stream values in place, returning one warning per
+    value changed. A value that isn't a whole number at all (or enabled
+    that isn't true/false) is reset to its default instead."""
+    warnings: List[str] = []
+    defaults = LiveStreamConfig()
+    if not isinstance(settings.enabled, bool):
+        warnings.append(
+            f"live_stream.enabled must be true or false, not {settings.enabled!r}; using {defaults.enabled}"
+        )
+        settings.enabled = defaults.enabled
+    for name, (low, high) in LIVE_STREAM_LIMITS.items():
+        value = getattr(settings, name)
+        if isinstance(value, bool) or not isinstance(value, int):
+            default = getattr(defaults, name)
+            warnings.append(f"live_stream.{name} must be a whole number, not {value!r}; using {default}")
+            setattr(settings, name, default)
+            continue
+        clamped = min(max(value, low), high)
+        if clamped != value:
+            warnings.append(f"live_stream.{name} must be from {low} to {high}, not {value}; using {clamped}")
+            setattr(settings, name, clamped)
+    # a new client's replay has to fit into its own queue
+    if settings.replay_on_connect > settings.client_queue_size:
+        warnings.append(
+            f"live_stream.replay_on_connect ({settings.replay_on_connect}) is larger than "
+            f"client_queue_size; using {settings.client_queue_size}"
+        )
+        settings.replay_on_connect = settings.client_queue_size
+    return warnings
+
+
+def check_live_stream_config(config: Config) -> List[str]:
+    """validate_live_stream() for config.live_stream; the dashboard logs
+    the warnings when it starts (see create_app in src/web.py)."""
+    return validate_live_stream(config.live_stream)
+
+
 def load_config(path: str | Path | None) -> Config:
     """Loads config from the yaml file at `path`, defaults for anything
     that's missing. If path is None or just doesn't exist we don't error out,
