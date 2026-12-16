@@ -391,13 +391,15 @@ def end_login_session() -> None:
 
 
 def load_session_user(
-    database: Database, now: float, lifetime_seconds: float, idle_seconds: float
+    database: Database, now: float, lifetime_seconds: float, idle_seconds: float, touch: bool = True
 ) -> Optional[User]:
     """The signed-in user for this request, or None. Ends the session (and
     returns None) once it's older than lifetime_seconds, has been idle for
     idle_seconds, or its user has been deleted or disabled -- so a disabled
     account loses access on its very next request. Otherwise records now as
-    the last activity for the idle timeout."""
+    the last activity for the idle timeout, unless touch is False: a
+    passive request (see passive_session) is checked like any other but
+    doesn't count as activity."""
     user_id = session.get(SESSION_USER_ID)
     if user_id is None:
         return None
@@ -412,11 +414,41 @@ def load_session_user(
     ):
         end_login_session()
         return None
-    session[SESSION_LAST_SEEN] = now
+    if touch:
+        session[SESSION_LAST_SEEN] = now
     return user
 
 
 ViewFunc = TypeVar("ViewFunc", bound=Callable[..., Any])
+
+
+# set on a view function by passive_session()
+PASSIVE_SESSION_ATTRIBUTE = "netsentry_passive_session"
+
+
+def passive_session(view: ViewFunc) -> ViewFunc:
+    """Marks a view whose requests don't count as user activity for the
+    idle timeout -- the live event stream, which a browser keeps open (and
+    reconnects) on its own, so an unattended tab can't keep a session alive
+    forever. The session is still checked as usual."""
+    setattr(view, PASSIVE_SESSION_ATTRIBUTE, True)
+    return view
+
+
+def is_passive_view(view: Optional[Callable[..., Any]]) -> bool:
+    """True for a view marked with passive_session (also through other
+    decorators that use functools.wraps)."""
+    return bool(getattr(view, PASSIVE_SESSION_ATTRIBUTE, False))
+
+
+def current_session_key() -> Optional[Tuple[int, float]]:
+    """Identifies this request's login session -- (user id, sign-in time) --
+    or None without one. Two tabs of one browser share it (same cookie); a
+    second browser of the same user has its own."""
+    user_id = session.get(SESSION_USER_ID)
+    if user_id is None:
+        return None
+    return int(user_id), float(session.get(SESSION_STARTED, 0))
 
 
 def _auth_enabled() -> bool:

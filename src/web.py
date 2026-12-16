@@ -171,7 +171,11 @@ def _init_auth(
 
     @app.before_request
     def _load_user() -> None:
-        g.current_user = auth.load_session_user(database, clock(), lifetime_seconds, idle_seconds)
+        # a passive view (the live stream) is checked but isn't activity
+        passive = auth.is_passive_view(app.view_functions.get(request.endpoint or ""))
+        g.current_user = auth.load_session_user(
+            database, clock(), lifetime_seconds, idle_seconds, touch=not passive
+        )
 
     @app.context_processor
     def _auth_template_helpers() -> Dict[str, Any]:
