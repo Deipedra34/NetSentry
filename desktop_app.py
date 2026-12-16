@@ -146,11 +146,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         disable_auth=True,
         block_manager=BlockManager(config, database),
         bind_host="127.0.0.1",
+        live_stream_config=config.live_stream,
     )
     port = _find_free_port(config.web.port)
 
+    # threaded: the window's Live panel keeps one connection open
+    # (/api/stream), which would otherwise block every other request
     threading.Thread(
-        target=lambda: app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False),
+        target=lambda: app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False, threaded=True),
         name="netsentry-web",
         daemon=True,
     ).start()
@@ -166,6 +169,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if sniffer is not None:
         sniffer.stop()
+    # the live stream reads the database: end it before closing that
+    app.config["NETSENTRY_LIVE_STREAM"].shutdown()
     database.close()
     logger.info("NetSentry desktop app closed")
     return 0
