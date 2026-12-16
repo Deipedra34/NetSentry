@@ -630,6 +630,23 @@ STREAM_HEADERS: Dict[str, str] = {
 }
 STREAM_CONTENT_TYPE = "text/event-stream; charset=utf-8"
 STREAM_DISABLED = "The live stream is disabled (live_stream.enabled in config.yaml)."
+CROSS_ORIGIN_REFUSED = "Cross-origin requests for the live stream are not allowed."
+
+
+def same_origin_request() -> bool:
+    """False when the request carries an Origin header that isn't this
+    dashboard's own scheme-less host and port (the Host header), or isn't
+    an http(s) origin at all ("null" from sandboxed pages and files).
+    Browsers send Origin on cross-origin EventSource requests, so another
+    site can't hold a stream open through a signed-in browser. No Origin
+    (a same-origin GET, curl) is allowed."""
+    origin = request.headers.get("Origin")
+    if origin is None:
+        return True
+    parts = urlsplit(origin.strip())
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return False
+    return parts.netloc.lower() == (request.host or "").lower()
 
 
 def _call_once(action: Callable[[], None]) -> Callable[[], None]:
@@ -717,6 +734,8 @@ def _init_live_stream(
         reconnecting browser sends Last-Event-ID; ?last_event_id= does the
         same for a page that opens a new stream itself. Neither carries
         anything but an event id: the session cookie authenticates."""
+        if not same_origin_request():
+            return jsonify({"error": CROSS_ORIGIN_REFUSED}), 403
         if not hub.enabled:
             return jsonify({"error": STREAM_DISABLED}), 404
         last_event_id = parse_last_event_id(request.headers.get("Last-Event-ID"))
