@@ -216,6 +216,46 @@
     padding: 2rem 0 1rem;
   }
   code { color: var(--accent); }
+  /* Live panel */
+  .live-panel { margin-bottom: 1.5rem; }
+  .live-controls { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 0.6rem; }
+  .live-controls select {
+    background: var(--panel);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0.2rem 0.6rem;
+    font: inherit;
+    font-size: 0.78rem;
+  }
+  .live-status { font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
+  .live-status .live-dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted); margin-right: 6px;
+  }
+  .live-status.live .live-dot { background: var(--accent); animation: pulse 2s infinite; }
+  .live-status.connecting .live-dot, .live-status.reconnecting .live-dot { background: var(--warn); }
+  .live-status.offline .live-dot { background: var(--danger); }
+  .live-status.live { color: var(--accent); }
+  .live-notice {
+    font-size: 0.82rem; color: var(--warn); border: 1px solid rgba(240,169,60,0.4);
+    background: rgba(240,169,60,0.08); border-radius: 8px; padding: 0.45rem 0.8rem; margin-bottom: 0.6rem;
+  }
+  .live-table tbody td { font-size: 0.85rem; padding: 0.45rem 1rem; }
+  .live-table td.live-details {
+    max-width: 28rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  /* the full text on hover, without putting event text in an attribute */
+  .live-table tr:hover td.live-details { white-space: normal; overflow-wrap: anywhere; }
+  .live-table tr.live-new td { animation: live-highlight 2.5s ease-out; }
+  @keyframes live-highlight { from { background: rgba(79,209,197,0.18); } to { background: transparent; } }
+  .live-table tr.live-summary td { color: var(--muted); font-style: italic; }
+  .live-table .live-country { color: var(--muted); font-size: 0.78rem; }
+  .sev { font-weight: 600; text-transform: capitalize; }
+  /* severity colors: the same mapping Slack and Teams alerts use (src/webhooks/style.py) */
+  {% for level, color in severity_colors.items() %}
+  .sev.sev-{{ level }} { color: {{ color }}; }
+  {% endfor %}
 </style>
 </head>
 <body>
@@ -265,6 +305,31 @@
       <div class="label">Events by Type</div>
       <div class="chart-box"><canvas id="distribution-chart"></canvas></div>
     </div>
+  </section>
+
+  <section class="live-panel" id="live-panel"{% if not live_stream.enabled %} hidden{% endif %}>
+    <div class="charts-header">
+      <h2>Live</h2>
+      <div class="live-controls">
+        <span class="live-status connecting" id="live-status"><span class="live-dot"></span><span id="live-status-text">connecting&hellip;</span></span>
+        <span class="live-status" id="live-last-event"></span>
+      </div>
+    </div>
+    <div class="live-notice" id="live-notice" hidden></div>
+    <table class="live-table">
+      <thead>
+        <tr>
+          <th style="width: 9rem;">Time</th>
+          <th style="width: 10rem;">Event Type</th>
+          <th style="width: 6rem;">Severity</th>
+          <th style="width: 13rem;">Source</th>
+          <th>Details</th>
+        </tr>
+      </thead>
+      <tbody id="live-body">
+        <tr id="live-empty"><td colspan="5" class="empty">No live events yet. New events appear here as they are detected.</td></tr>
+      </tbody>
+    </table>
   </section>
 
   <table>

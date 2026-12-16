@@ -629,6 +629,8 @@ STREAM_HEADERS: Dict[str, str] = {
     "X-Accel-Buffering": "no",
 }
 STREAM_CONTENT_TYPE = "text/event-stream; charset=utf-8"
+# rows the dashboard's Live panel keeps on screen (the oldest go first)
+LIVE_ROW_CAP = 200
 STREAM_DISABLED = "The live stream is disabled (live_stream.enabled in config.yaml)."
 CROSS_ORIGIN_REFUSED = "Cross-origin requests for the live stream are not allowed."
 
@@ -902,14 +904,25 @@ def create_app(  # nosec B107
         auth_config if auth_enabled else None,
     )
 
+    live_settings = app.config["NETSENTRY_LIVE_STREAM"].settings
+
     @app.route("/")
     @login_required
     def dashboard() -> str:
         """just renders the dashboard template"""
+        from src.notifications import EVENT_SEVERITY, SEVERITY_LEVELS
+        from src.webhooks.style import SEVERITY_STYLES
+
         return render_template(
             "dashboard.html",
             refresh_interval=refresh_interval,
             block_management=block_manager.settings.enabled,
+            # the Live panel's settings and lookup tables (server data only)
+            live_stream={"enabled": bool(live_settings.enabled), "row_cap": LIVE_ROW_CAP},
+            event_types=list(EVENT_TYPES),
+            event_severity=EVENT_SEVERITY,
+            severity_levels=list(SEVERITY_LEVELS),
+            severity_colors={level: style.color for level, style in SEVERITY_STYLES.items()},
         )
 
     @app.route("/api/events")
