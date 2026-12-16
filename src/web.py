@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from flask import Flask, Response, flash, g, jsonify, redirect, render_template, request
+from flask import Flask, Response, flash, g, jsonify, redirect, render_template, request, session
 
 from src.auth import CSRF_HEADER, ROLE_ADMIN, admin_required, csrf_token, login_required, passive_session
 from src.block_management import ACTOR_LOCAL, BlockFailed, BlockManager, BlockRefused, printable
@@ -234,7 +234,11 @@ def _init_auth(
         """Signs out (POST only, so it carries a CSRF token -- a link or
         image on another site can't sign anyone out)."""
         user = g.get("current_user")
+        key = auth.current_session_key()
         auth.end_login_session()
+        if key is not None:
+            for on_session_end in app.config.get("NETSENTRY_SESSION_END_HOOKS", []):
+                on_session_end(key)
         if user is not None:
             logger.info("User %r signed out of the dashboard", user.username)
         return redirect("/login")
@@ -644,18 +648,65 @@ def _call_once(action: Callable[[], None]) -> Callable[[], None]:
     return run
 
 
-def _init_live_stream(app: Flask, database: Database, settings: LiveStreamConfig, clock: Callable[[], float]) -> None:
+def _init_live_stream(
+    app: Flask,
+    database: Database,
+    settings: LiveStreamConfig,
+    clock: Callable[[], float],
+    auth_config: Optional[AuthConfig] = None,
+) -> None:
     """/api/stream: new events pushed to the dashboard over Server-Sent
     Events, read from the database by one shared poller per process (see
     src/live_stream/ and docs/live-stream-design.md). Read-only, and behind
-    the same login rules as every other API endpoint."""
+    the same login rules as every other API endpoint.
+
+    auth_config is given when auth is enabled: every open stream then
+    re-checks its login session and ends with an "auth" frame once it has
+    expired, gone idle, lost its account or signed out."""
+    from src import auth
     from src.live_stream.hub import LiveStream, StreamUnavailable, parse_last_event_id
     from src.live_stream.limits import Refusal
+    from src.live_stream.sessions import SessionGuard
 
     for warning in validate_live_stream(settings):
         logger.warning(warning)
     hub = LiveStream(database, settings, clock=clock)
     app.config["NETSENTRY_LIVE_STREAM"] = hub
+
+    if auth_config is not None:
+        app.config.setdefault("NETSENTRY_SESSION_END_HOOKS", []).append(hub.end_session)
+
+        @app.before_request
+        def _record_session_activity() -> None:
+            # every real request of a session with an open stream keeps
+            # that stream's idle timer going; the stream itself doesn't
+            if g.get("current_user") is not None and not auth.is_passive_view(
+                app.view_functions.get(request.endpoint or "")
+            ):
+                hub.activity.touch(auth.current_session_key(), clock())
+
+    def _session_guard() -> Optional[SessionGuard]:
+        """This request's session as a SessionGuard (auth enabled only)."""
+        if auth_config is None:
+            return None
+        user = g.get("current_user")
+        key = auth.current_session_key()
+        if user is None or user.id is None or key is None:
+            return None
+        now = clock()
+        hub.activity.open(key, float(session.get(auth.SESSION_LAST_SEEN, key[1])))
+        return SessionGuard(
+            database=database,
+            activity=hub.activity,
+            key=key,
+            user_id=user.id,
+            started=key[1],
+            lifetime_seconds=auth_config.session_lifetime_minutes * 60,
+            idle_seconds=auth_config.idle_timeout_minutes * 60,
+            recheck_seconds=settings.session_recheck_seconds,
+            # the request was just checked by the auth hooks
+            next_check=now + settings.session_recheck_seconds,
+        )
 
     @app.route("/api/stream")
     @passive_session
@@ -683,13 +734,24 @@ def _init_live_stream(app: Flask, database: Database, settings: LiveStreamConfig
                 429,
                 {"Retry-After": str(lease.retry_after)},
             )
-        try:
-            subscriber, hello = hub.open(last_event_id, user_key=user_key, client_ip=client_ip)
-        except StreamUnavailable as exc:
+        session_key = auth.current_session_key() if auth_config is not None else None
+        guard: Optional[SessionGuard] = None
+
+        def _undo() -> None:
             lease.release()
+            if guard is not None:
+                hub.activity.close(guard.key)
+
+        try:
+            guard = _session_guard()
+            subscriber, hello = hub.open(
+                last_event_id, user_key=user_key, client_ip=client_ip, session_key=session_key
+            )
+        except StreamUnavailable as exc:
+            _undo()
             return jsonify({"error": str(exc)}), 503, {"Retry-After": "5"}
         except BaseException:
-            lease.release()
+            _undo()
             raise
 
         def _end() -> None:
@@ -697,10 +759,12 @@ def _init_live_stream(app: Flask, database: Database, settings: LiveStreamConfig
                 hub.close(subscriber)
             finally:
                 lease.release()
+                if guard is not None:
+                    hub.activity.close(guard.key)
 
         cleanup = _call_once(_end)
         response = Response(
-            hub.stream(subscriber, hello, on_close=cleanup),
+            hub.stream(subscriber, hello, guard=guard, on_close=cleanup),
             content_type=STREAM_CONTENT_TYPE,
             headers=STREAM_HEADERS,
         )
@@ -803,7 +867,13 @@ def create_app(  # nosec B107
             response.headers.setdefault(header, value)
         return response
 
-    _init_live_stream(app, database, live_stream_config or LiveStreamConfig(), clock)
+    _init_live_stream(
+        app,
+        database,
+        live_stream_config or LiveStreamConfig(),
+        clock,
+        auth_config if auth_enabled else None,
+    )
 
     @app.route("/")
     @login_required
