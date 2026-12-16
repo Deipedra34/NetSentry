@@ -650,6 +650,7 @@ def _init_live_stream(app: Flask, database: Database, settings: LiveStreamConfig
     src/live_stream/ and docs/live-stream-design.md). Read-only, and behind
     the same login rules as every other API endpoint."""
     from src.live_stream.hub import LiveStream, StreamUnavailable, parse_last_event_id
+    from src.live_stream.limits import Refusal
 
     for warning in validate_live_stream(settings):
         logger.warning(warning)
@@ -670,12 +671,34 @@ def _init_live_stream(app: Flask, database: Database, settings: LiveStreamConfig
         last_event_id = parse_last_event_id(request.headers.get("Last-Event-ID"))
         if last_event_id is None:
             last_event_id = parse_last_event_id(request.args.get("last_event_id"))
+        # the client address exactly as the rest of the dashboard sees it:
+        # NetSentry has no trusted-proxy setting, so X-Forwarded-For is ignored
+        client_ip = request.remote_addr or ""
+        user = g.get("current_user")
+        user_key = str(user.id) if user is not None and user.id is not None else None
+        lease = hub.limits.acquire(user_key, client_ip)
+        if isinstance(lease, Refusal):
+            return (
+                jsonify({"error": lease.message, "limit": lease.limit}),
+                429,
+                {"Retry-After": str(lease.retry_after)},
+            )
         try:
-            subscriber, hello = hub.open(last_event_id, client_ip=request.remote_addr or "")
+            subscriber, hello = hub.open(last_event_id, user_key=user_key, client_ip=client_ip)
         except StreamUnavailable as exc:
+            lease.release()
             return jsonify({"error": str(exc)}), 503, {"Retry-After": "5"}
+        except BaseException:
+            lease.release()
+            raise
 
-        cleanup = _call_once(lambda: hub.close(subscriber))
+        def _end() -> None:
+            try:
+                hub.close(subscriber)
+            finally:
+                lease.release()
+
+        cleanup = _call_once(_end)
         response = Response(
             hub.stream(subscriber, hello, on_close=cleanup),
             content_type=STREAM_CONTENT_TYPE,
