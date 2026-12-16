@@ -439,15 +439,13 @@ function checkSignedIn(...responses) {
 
 async function refreshEvents() {
   try {
-    const [eventsRes, statsRes, blockedRes] = await Promise.all([
+    const [eventsRes, statsRes] = await Promise.all([
       fetch("/api/events?limit=100"),
       fetch("/api/stats"),
-      fetch("/api/blocked_ips"),
     ]);
-    checkSignedIn(eventsRes, statsRes, blockedRes);
+    checkSignedIn(eventsRes, statsRes);
     const events = await eventsRes.json();
     const stats = await statsRes.json();
-    const blockedIps = await blockedRes.json();
 
     document.getElementById("stat-total").textContent = stats.total_events ?? 0;
     for (const type of ["PORT_SCAN", "ARP_SPOOF", "SYN_FLOOD", "TRAFFIC_ANOMALY"]) {
@@ -470,6 +468,19 @@ async function refreshEvents() {
       `).join("");
     }
 
+    document.getElementById("last-updated").textContent =
+      "updated " + new Date().toLocaleTimeString();
+  } catch (err) {
+    document.getElementById("last-updated").textContent = "connection error";
+    console.error("NetSentry dashboard refresh failed:", err);
+  }
+}
+
+async function refreshBlockedIps() {
+  try {
+    const blockedRes = await fetch("/api/blocked_ips");
+    checkSignedIn(blockedRes);
+    const blockedIps = await blockedRes.json();
     const blockedBody = document.getElementById("blocked-ips-body");
     if (!blockedIps.length) {
       blockedBody.innerHTML = '<tr><td colspan="4" class="empty">No IPs currently blocked.</td></tr>';
@@ -483,12 +494,9 @@ async function refreshEvents() {
         </tr>
       `).join("");
     }
-
-    document.getElementById("last-updated").textContent =
-      "updated " + new Date().toLocaleTimeString();
   } catch (err) {
-    document.getElementById("last-updated").textContent = "connection error";
-    console.error("NetSentry dashboard refresh failed:", err);
+    if (err.message === "signed out") return;
+    console.error("NetSentry blocked IPs refresh failed:", err);
   }
 }
 
@@ -690,12 +698,28 @@ async function refreshSiem() {
 
 function refreshDashboard() {
   refreshEvents();
+  refreshBlockedIps();
   refreshCharts();
   refreshSiem();
 }
 
+// While the live stream is healthy it brings new events itself, so the
+// timer only refreshes what the stream doesn't carry (blocked IPs, SIEM
+// status); the events table, cards and charts are refreshed when events
+// arrive (scheduleLiveRefresh). Without the stream, everything is polled.
+let liveStreamHealthy = false;
+
+function periodicRefresh() {
+  if (liveStreamHealthy) {
+    refreshBlockedIps();
+    refreshSiem();
+  } else {
+    refreshDashboard();
+  }
+}
+
 refreshDashboard();
-setInterval(refreshDashboard, REFRESH_MS);
+setInterval(periodicRefresh, REFRESH_MS);
 </script>
 <script id="live-stream-script">
 // The Live panel: new events pushed over Server-Sent Events (/api/stream).
@@ -935,6 +959,25 @@ document.getElementById("live-clear").addEventListener("click", () => {
   liveShowEmpty();
 });
 
+// --- charts, events table and exact counts: at most once every 5 seconds -----
+
+const LIVE_REFRESH_MS = 5000;
+let liveRefreshTimer = null;
+let liveLastRefresh = 0;
+
+// called for every frame that brings events; a burst of hundreds still
+// causes one refresh (the existing chart, table and stats endpoints)
+function scheduleLiveRefresh() {
+  if (liveRefreshTimer !== null) return;
+  const wait = Math.max(0, liveLastRefresh + LIVE_REFRESH_MS - Date.now());
+  liveRefreshTimer = setTimeout(() => {
+    liveRefreshTimer = null;
+    liveLastRefresh = Date.now();
+    refreshCharts();
+    refreshEvents();
+  }, wait);
+}
+
 // --- the summary cards, counted up as events arrive ---------------------------
 
 // the types that have a card at the top of the page
@@ -975,6 +1018,7 @@ function liveOnEvent(message) {
   liveAdd(tr);
   if (liveReplayRemaining > 0) liveReplayRemaining -= 1;
   else liveCountEvents(ev.event_type, 1);
+  scheduleLiveRefresh();
   document.getElementById("live-last-event").textContent = "last event " + new Date().toLocaleTimeString();
 }
 
@@ -986,17 +1030,24 @@ function liveOnSummary(message) {
   if (data.reason !== "replay") {
     for (const [type, count] of Object.entries(data.by_type || {})) liveCountEvents(type, count);
   }
+  scheduleLiveRefresh();
 }
 
 function liveOnDropped(message) {
   const data = liveParse(message);
-  if (data) liveAdd(liveNoticeRow(liveDroppedText(data)));
+  if (!data) return;
+  liveAdd(liveNoticeRow(liveDroppedText(data)));
+  // dropped events never reached the cards: the refresh brings exact counts
+  scheduleLiveRefresh();
 }
 
 function liveOnHello(message) {
   const data = liveParse(message);
   liveSetStatus("live");
+  liveStreamHealthy = true;
   liveReplayRemaining = data ? liveCount(data.replayed) : 0;
+  // catch the table, cards and charts up with anything missed before
+  scheduleLiveRefresh();
   if (data && data.resync) {
     liveAdd(liveNoticeRow("The event database was reset or restored; showing events from the current database."));
   }
@@ -1022,6 +1073,8 @@ function liveConnect() {
   source.addEventListener("dropped", liveOnDropped);
   source.addEventListener("auth", liveOnAuth);
   source.onerror = () => {
+    // until the stream is back, the timer polls everything again
+    liveStreamHealthy = false;
     if (source.readyState === EventSource.CLOSED) liveSetStatus("offline");
     else liveSetStatus("reconnecting");
   };
