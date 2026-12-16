@@ -26,9 +26,10 @@ branch = true
 omit = ["tests/*"]
 
 [tool.coverage.report]
-# measured at 93.9% (branches included) on Windows when this was set; a
-# couple of points of slack for platform-specific code paths
-fail_under = 91
+# measured at 93.9% (branches included) on Windows when 91 was set, and at
+# 95.2% on macOS when raised to 92 in 3.5.0; a few points of slack for
+# platform-specific code paths
+fail_under = 92
 show_missing = true
 skip_covered = true
 precision = 1
