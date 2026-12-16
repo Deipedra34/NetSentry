@@ -123,7 +123,8 @@ class DestinationSender:
     def submit(self, record: Dict[str, Any]) -> None:
         """Queues record for delivery and returns at once. Never raises,
         never blocks on the network."""
-        warn = False
+        # how many drops to warn about after the lock is released (0: no warning)
+        dropped_now = 0
         with self._changed:
             if self._stopping:
                 self.dropped += 1
@@ -134,13 +135,12 @@ class DestinationSender:
                 self._drops_since_warning += 1
                 now = self.clock()
                 if now - self._last_drop_warning >= self.drop_warning_interval:
-                    warn = True
                     dropped_now = self._drops_since_warning
                     self._drops_since_warning = 0
                     self._last_drop_warning = now
             self._queue.append(record)
             self._changed.notify()
-        if warn:
+        if dropped_now:
             logger.warning(
                 "%s: queue full (%d events), dropped %d of the oldest "
                 "event(s) to make room (%d dropped in total)",
