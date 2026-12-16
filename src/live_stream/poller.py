@@ -9,7 +9,7 @@ import logging
 import sqlite3
 import threading
 import time
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, Tuple
 
 from src.database import EventBatch
 from src.live_stream.serializer import event_payload
@@ -21,6 +21,10 @@ logger = logging.getLogger("netsentry.live_stream")
 # an id larger than any SQLite rowid: reading "after" it returns no rows,
 # only the table's current maximum id
 _BEYOND_ANY_ID = 2**63 - 1
+
+# one poll's result: the new events and, after a flood, the per-type counts
+# of the rows beyond the batch
+ReadResult = Tuple[EventBatch, Optional[Dict[str, int]]]
 
 
 class SharedPoller:
@@ -120,7 +124,7 @@ class SharedPoller:
             except Exception:  # noqa: BLE001 - the poller thread must survive anything
                 logger.exception("Live stream poller tick failed")
 
-    def _read(self, cursor: int) -> Optional[tuple]:
+    def _read(self, cursor: int) -> Optional[ReadResult]:
         """(batch, backlog counts or None), or None if the database
         couldn't be read this time."""
         try:
