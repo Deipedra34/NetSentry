@@ -546,7 +546,8 @@ sudo python main.py -i eth0 --web
 Then open the dashboard in a browser at the `host`/`port` configured under
 `web` in `config.yaml` (defaults to `https://127.0.0.1:5000`). The table
 and charts refresh automatically (interval configurable via
-`web.refresh_interval`).
+`web.refresh_interval`). New events also appear within about a second in the
+**Live** panel (see [Live Event Stream](#live-event-stream)).
 
 #### Dashboard charts
 
@@ -900,6 +901,206 @@ Dashboard authentication protects the web dashboard, not the machine it runs on:
 - Behind a reverse proxy, every request comes from the proxy's IP, so the
   per-IP lockout covers all clients together (the per-username lockout
   still works as usual).
+
+---
+
+## Live Event Stream
+
+The dashboard's **Live** panel, above the events table, shows new events
+within about a second of detection, newest on top, without reloading the
+page. It works with `--web`, with `--web-only` next to a separate capture
+process (it reads the same database), in Docker and in the desktop app.
+Nothing to install: it uses Server-Sent Events (plain HTTP) and the
+standard library, and it is on by default.
+
+### What the panel shows
+
+- One row per event: time, type, severity, source IP (with the country when
+  [GeoIP](#geoip-enrichment) is on) and the details, cut short in the table
+  with the full text when you hover over it. New rows are highlighted
+  briefly, and severity uses the same colours as the notifications.
+- At most 200 rows. Older rows drop off the bottom; the events table below
+  still has everything.
+- **Pause** stops adding rows and counts what arrives instead ("12 new
+  events"); **Resume** or the counter shows them. **Clear view** empties
+  the panel only, never the database.
+- **Type** and **Severity** filters apply to the rows already shown and to
+  new ones.
+- A status indicator shows *live*, *connecting*, *reconnecting* or
+  *offline*, and the time of the last event.
+- The summary cards (event counts) update as events arrive. The charts
+  and the events table refresh at most once every five seconds while events
+  keep coming, and while the stream is healthy the dashboard stops its
+  periodic re-fetch of the events table (blocked IPs and SIEM status still
+  refresh on the usual interval).
+
+### Bursts, slow clients and gaps
+
+- **Bursts**: each open dashboard gets at most `max_events_per_second`
+  events per second. The rest of a burst is counted by event type and
+  shown as one compact row ("1830 events suppressed ...", with the count
+  per type). Those events are all in the database and in the events table;
+  only the live view skips them.
+- **Slow clients**: every client has its own queue of at most
+  `client_queue_size` entries. When a browser can't keep up, the oldest
+  entries are dropped and the panel shows one "N events skipped" row. A
+  slow client never slows down the others or the capture.
+- **Reconnects**: every event's id is its database id. When the connection
+  drops, the browser reconnects on its own and sends the id of the last
+  event it got (`Last-Event-ID`), and the server sends what it missed, with
+  no gaps or duplicates (very long gaps are summarized, as above).
+- **Database reset**: if the database is replaced or reset while
+  dashboards are open, the stream notices the lower ids, starts again from
+  the newest event and tells the browser.
+
+### Fallback to polling
+
+If the stream fails three times in a row (an error, a refusal, or no data
+within 10 seconds, which usually means a proxy is buffering it), the panel
+says so and the dashboard goes back to refreshing everything every
+`web.refresh_interval` seconds, as it did before 3.5.0. It tries the stream
+again every two minutes. A browser without `EventSource` support uses the
+fallback straight away. A tab that stays hidden for a minute closes its
+stream to free the slot and reopens it, without losing events, when you
+come back.
+
+### Login and sessions
+
+The stream follows the same rules as the rest of the dashboard API:
+
+- With [Dashboard Authentication](#dashboard-authentication) on, it needs
+  a signed-in viewer or admin; without a session it gets `401` JSON.
+  The session cookie is the only credential: no tokens in URLs.
+- An open stream does not keep a session alive: heartbeats and the stream
+  itself don't count as activity for `auth.idle_timeout_minutes`, only your
+  other requests do.
+- Every `session_recheck_seconds`, each open stream checks its session.
+  When the session expires (`auth.session_lifetime_minutes`), goes idle, or
+  the account is disabled or deleted, the stream sends a final `auth` frame
+  and ends, and the dashboard goes to the sign-in page. Signing out ends the
+  streams of that browser at once.
+- With auth off it behaves like the other endpoints (the legacy Basic Auth
+  still applies if configured). The desktop app needs no login.
+- The stream is read-only: blocking and every other change stay on their
+  existing admin endpoints.
+
+### Settings
+
+```yaml
+live_stream:
+  enabled: true
+  poll_interval_ms: 1000        # how often new events are read (minimum 250)
+  heartbeat_seconds: 15         # keep-alive comment on a quiet stream
+  max_clients: 50               # open streams in total (one per tab)
+  max_clients_per_user: 5       # per signed-in user
+  max_clients_per_ip: 10        # per client address
+  client_queue_size: 500        # per client, before the oldest are dropped
+  max_events_per_second: 20     # per client; the rest is summarized
+  batch_size: 100               # events read per poll
+  replay_on_connect: 25         # recent events a new dashboard starts with
+  session_recheck_seconds: 30   # how often an open stream re-checks its session
+```
+
+Values outside the safe range are clamped with a warning at startup (for
+example `poll_interval_ms` below 250 becomes 250, and `replay_on_connect`
+can't exceed `client_queue_size`); values of the wrong type fall back to
+the defaults. `enabled: false` turns the stream off (`/api/stream` answers
+`404`) and the dashboard uses polling, as before 3.5.0.
+
+**Connection limits**: one dashboard tab holds one stream. When a limit is
+reached, a new stream gets `429` with `Retry-After` and a JSON body naming
+the limit, and the panel falls back to polling. The address is the one the
+dashboard sees (`X-Forwarded-For` is never trusted), so behind a reverse
+proxy all browsers count as the proxy's address: raise
+`max_clients_per_ip` accordingly.
+
+### How it works
+
+One background thread per dashboard process reads new rows from the
+`events` table every `poll_interval_ms` with a short read-only query (the
+event id is the cursor) and hands them to every open stream, so the
+database load doesn't grow with the number of viewers. It only runs while
+at least one stream is open. It never changes how capture writes; if the
+database is busy, it skips one poll and tries again. The web server runs
+threaded (each open stream holds a thread), on every entry point. Details
+are in [docs/live-stream-design.md](docs/live-stream-design.md).
+
+### Reverse proxies
+
+Nothing to do for a direct connection or the Docker setup in this
+repository. Behind a reverse proxy, the stream must not be buffered,
+compressed or cut off early. The app sends `X-Accel-Buffering: no` and
+`Cache-Control: no-cache, no-transform`, and a heartbeat every
+`heartbeat_seconds`. For nginx:
+
+```nginx
+location /api/stream {
+    proxy_pass http://127.0.0.1:5000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;   # the origin check compares it
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    proxy_read_timeout 1h;              # well above heartbeat_seconds
+}
+```
+
+The stream refuses (`403`) requests whose `Origin` header doesn't match the
+`Host` header, so the proxy must pass the browser's `Host` on. If a proxy
+buffers anyway, the panel notices that no data arrives and falls back to
+polling.
+
+### API
+
+`GET /api/stream` returns `text/event-stream`. Each frame has an `event:`
+name and one line of JSON `data:`:
+
+| Event | `id:` | Data |
+|---|---|---|
+| `hello` | none | sent first: `last_id`, `replayed`, `resync`, `poll_interval_ms`, `heartbeat_seconds` |
+| `event` | the event's database id | the same fields as one item of `/api/events` |
+| `summary` | the highest id it covers | `suppressed`, `by_type` (counts per event type), `reason` (`rate_limit` or `backlog`) |
+| `dropped` | none | `dropped`: how many entries this client's queue lost |
+| `auth` | none | `reason`: `expired`, `idle`, `disabled`, `deleted` or `logged_out`; the stream ends |
+
+Lines starting with `:` are heartbeats. To resume, send `Last-Event-ID: N`
+(or `?last_event_id=N`). Errors are JSON: `401` (not signed in), `403`
+(cross-origin), `404` (disabled), `429` (a connection limit, with
+`Retry-After`), `503` (database busy or shutting down, with `Retry-After`).
+
+`GET /api/stream/status` (viewer or admin) returns whether the stream is
+on, how many streams are open (counts only, never who or from where), the
+limits, the poll interval, whether the poller is running, its last event id
+and error count, and whether the database uses WAL mode.
+
+```bash
+# with auth off, from the machine the dashboard runs on:
+curl -N -k https://127.0.0.1:5000/api/stream
+```
+
+### Limits
+
+- **About one poll interval of latency** (1 second by default), because
+  the stream reads the database rather than being signalled by the
+  detectors. That is what lets it work across processes.
+- **GeoIP or threat intel text may be missing** from a live row when the
+  event was read in the instant between being written and being enriched.
+  The events table and the next page load show the full text.
+- **The live view is not the record.** Bursts are summarized and slow
+  clients drop entries; the database and the events table keep everything.
+- **Built-in server**: the dashboard runs on Flask's threaded development
+  server, as before. Running it under another WSGI server needs a threaded
+  or asynchronous worker; a synchronous one would be tied up by the first
+  open stream.
+- **Per-process**: limits and the poller are per dashboard process. Two
+  dashboard processes on one database each poll it and each enforce their
+  own limits.
+- **Hidden tabs** reconnect when shown again, so events from while the tab
+  was hidden arrive in one go (subject to the burst limit).
+- **Tested** with Flask's test client and a real threaded server on
+  loopback, and the panel's JavaScript with a script engine on a fake page,
+  not in every browser or behind every proxy.
 
 ---
 
