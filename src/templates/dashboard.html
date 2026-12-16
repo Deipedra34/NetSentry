@@ -313,6 +313,14 @@
       <div class="live-controls">
         <span class="live-status connecting" id="live-status"><span class="live-dot"></span><span id="live-status-text">connecting&hellip;</span></span>
         <span class="live-status" id="live-last-event"></span>
+        <select id="live-filter-type" aria-label="Show only one event type">
+          <option value="">All types</option>
+          {% for type in event_types %}<option value="{{ type }}">{{ type }}</option>{% endfor %}
+        </select>
+        <select id="live-filter-severity" aria-label="Show only one severity or higher">
+          <option value="">All severities</option>
+          {% for level in severity_levels %}<option value="{{ level }}">{{ level }}{% if not loop.last %} and up{% endif %}</option>{% endfor %}
+        </select>
         <button type="button" class="nav-button" id="live-new-events" hidden></button>
         <button type="button" class="nav-button" id="live-pause" aria-pressed="false">Pause</button>
         <button type="button" class="nav-button" id="live-clear"
@@ -818,19 +826,65 @@ function liveNoticeRow(text) {
   return tr;
 }
 
+// does an event of this type pass the type filter ("" = all) and the
+// severity filter ("" = all, otherwise that level or higher)?
+function liveMatches(type, typeFilter, severityFilter) {
+  if (typeFilter && type !== typeFilter) return false;
+  if (!severityFilter) return true;
+  const wanted = LIVE_SEVERITY_LEVELS.indexOf(severityFilter);
+  return wanted < 0 || LIVE_SEVERITY_LEVELS.indexOf(liveSeverity(type)) >= wanted;
+}
+
 // --- the panel ---------------------------------------------------------------
 
 const liveBody = document.getElementById("live-body");
 const liveEmpty = document.getElementById("live-empty");
 
-function liveSetStatus(state, text) {
+// connection states and what the indicator says for each
+const LIVE_STATES = {
+  connecting: "connecting\u2026",
+  live: "live",
+  reconnecting: "reconnecting\u2026",
+  offline: "offline",
+};
+
+function liveSetStatus(state, detail) {
+  const known = liveLookup(LIVE_STATES, state) !== undefined ? state : "offline";
   const el = document.getElementById("live-status");
-  el.className = "live-status " + state;
+  el.className = "live-status " + known;
+  let text = LIVE_STATES[known];
+  if (known === "live") text += " since " + new Date().toLocaleTimeString();
+  if (detail) text += " (" + detail + ")";
   document.getElementById("live-status-text").textContent = text;
 }
 
+// the event type of every event row on screen or pending, for the filters
+// (kept here rather than in a DOM attribute made from event text)
+const liveRowTypes = new WeakMap();
+
+function liveCurrentFilters() {
+  return [
+    document.getElementById("live-filter-type").value,
+    document.getElementById("live-filter-severity").value,
+  ];
+}
+
+function liveApplyFilter(tr) {
+  if (!liveRowTypes.has(tr)) return;  // summary and notice rows always show
+  const [typeFilter, severityFilter] = liveCurrentFilters();
+  tr.hidden = !liveMatches(liveRowTypes.get(tr), typeFilter, severityFilter);
+}
+
+function liveRefilter() {
+  Array.from(liveBody.rows).forEach(liveApplyFilter);
+}
+
+document.getElementById("live-filter-type").addEventListener("change", liveRefilter);
+document.getElementById("live-filter-severity").addEventListener("change", liveRefilter);
+
 function liveShowRow(tr) {
   if (liveEmpty.parentNode) liveEmpty.remove();
+  liveApplyFilter(tr);
   tr.classList.add("live-new");
   liveBody.insertBefore(tr, liveBody.firstChild);
   setTimeout(() => tr.classList.remove("live-new"), LIVE_HIGHLIGHT_MS);
@@ -894,7 +948,9 @@ function liveParse(message) {
 function liveOnEvent(message) {
   const ev = liveParse(message);
   if (!ev) return;
-  liveAdd(liveEventRow(ev));
+  const tr = liveEventRow(ev);
+  liveRowTypes.set(tr, String(ev.event_type ?? ""));
+  liveAdd(tr);
   document.getElementById("live-last-event").textContent = "last event " + new Date().toLocaleTimeString();
 }
 
@@ -910,7 +966,7 @@ function liveOnDropped(message) {
 
 function liveOnHello(message) {
   const data = liveParse(message);
-  liveSetStatus("live", "live");
+  liveSetStatus("live");
   if (data && data.resync) {
     liveAdd(liveNoticeRow("The event database was reset or restored; showing events from the current database."));
   }
@@ -927,7 +983,7 @@ let liveSource = null;
 
 function liveConnect() {
   if (!LIVE.enabled || typeof EventSource === "undefined") return;
-  liveSetStatus("connecting", "connecting\u2026");
+  liveSetStatus("connecting");
   const source = new EventSource("/api/stream");
   liveSource = source;
   source.addEventListener("hello", liveOnHello);
@@ -936,8 +992,8 @@ function liveConnect() {
   source.addEventListener("dropped", liveOnDropped);
   source.addEventListener("auth", liveOnAuth);
   source.onerror = () => {
-    if (source.readyState === EventSource.CLOSED) liveSetStatus("offline", "offline");
-    else liveSetStatus("reconnecting", "reconnecting\u2026");
+    if (source.readyState === EventSource.CLOSED) liveSetStatus("offline");
+    else liveSetStatus("reconnecting");
   };
 }
 
