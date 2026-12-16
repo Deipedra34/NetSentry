@@ -12,6 +12,7 @@ import ipaddress
 import logging
 import math
 import secrets
+import threading
 import time
 from functools import wraps
 from pathlib import Path
@@ -20,9 +21,9 @@ from urllib.parse import urlsplit
 
 from flask import Flask, Response, flash, g, jsonify, redirect, render_template, request
 
-from src.auth import CSRF_HEADER, ROLE_ADMIN, admin_required, csrf_token, login_required
+from src.auth import CSRF_HEADER, ROLE_ADMIN, admin_required, csrf_token, login_required, passive_session
 from src.block_management import ACTOR_LOCAL, BlockFailed, BlockManager, BlockRefused, printable
-from src.config import AuthConfig, Config, ReportsConfig
+from src.config import AuthConfig, Config, LiveStreamConfig, ReportsConfig, validate_live_stream
 from src.database import Database
 
 logger = logging.getLogger("netsentry.web")
@@ -614,6 +615,77 @@ def _init_block_management(
             return _refused(exc)
 
 
+# headers of every /api/stream response. No Content-Encoding and
+# no-transform: the stream must never be compressed or held back by a
+# proxy; X-Accel-Buffering asks nginx not to buffer it. Connection isn't
+# set: it's a hop-by-hop header that a WSGI application may not send
+# (PEP 3333); Werkzeug's server and any proxy in front manage it.
+STREAM_HEADERS: Dict[str, str] = {
+    "Cache-Control": "no-cache, no-transform",
+    "X-Accel-Buffering": "no",
+}
+STREAM_CONTENT_TYPE = "text/event-stream; charset=utf-8"
+STREAM_DISABLED = "The live stream is disabled (live_stream.enabled in config.yaml)."
+
+
+def _call_once(action: Callable[[], None]) -> Callable[[], None]:
+    """action wrapped so that only its first call does anything, however
+    many of a stream's cleanup paths end up calling it."""
+    lock = threading.Lock()
+    done = [False]
+
+    def run() -> None:
+        with lock:
+            if done[0]:
+                return
+            done[0] = True
+        action()
+
+    return run
+
+
+def _init_live_stream(app: Flask, database: Database, settings: LiveStreamConfig, clock: Callable[[], float]) -> None:
+    """/api/stream: new events pushed to the dashboard over Server-Sent
+    Events, read from the database by one shared poller per process (see
+    src/live_stream/ and docs/live-stream-design.md). Read-only, and behind
+    the same login rules as every other API endpoint."""
+    from src.live_stream.hub import LiveStream, StreamUnavailable, parse_last_event_id
+
+    for warning in validate_live_stream(settings):
+        logger.warning(warning)
+    hub = LiveStream(database, settings, clock=clock)
+    app.config["NETSENTRY_LIVE_STREAM"] = hub
+
+    @app.route("/api/stream")
+    @passive_session
+    @login_required
+    def api_stream() -> Any:
+        """The live event stream (text/event-stream). Frames: hello, event,
+        summary, dropped and auth -- see README.md "Live Event Stream". A
+        reconnecting browser sends Last-Event-ID; ?last_event_id= does the
+        same for a page that opens a new stream itself. Neither carries
+        anything but an event id: the session cookie authenticates."""
+        if not hub.enabled:
+            return jsonify({"error": STREAM_DISABLED}), 404
+        last_event_id = parse_last_event_id(request.headers.get("Last-Event-ID"))
+        if last_event_id is None:
+            last_event_id = parse_last_event_id(request.args.get("last_event_id"))
+        try:
+            subscriber, hello = hub.open(last_event_id, client_ip=request.remote_addr or "")
+        except StreamUnavailable as exc:
+            return jsonify({"error": str(exc)}), 503, {"Retry-After": "5"}
+
+        cleanup = _call_once(lambda: hub.close(subscriber))
+        response = Response(
+            hub.stream(subscriber, hello, on_close=cleanup),
+            content_type=STREAM_CONTENT_TYPE,
+            headers=STREAM_HEADERS,
+        )
+        # also when the generator never ran (client gone before the first byte)
+        response.call_on_close(cleanup)
+        return response
+
+
 # bandit B107: an empty password means legacy Basic Auth is off, not a credential
 def create_app(  # nosec B107
     database: Database,
@@ -628,6 +700,7 @@ def create_app(  # nosec B107
     block_manager: Optional[BlockManager] = None,
     bind_host: Optional[str] = None,
     siem_status: Optional[Callable[[], Dict[str, Any]]] = None,
+    live_stream_config: Optional[LiveStreamConfig] = None,
 ) -> Flask:
     """Builds the Flask app. refresh_interval just gets passed through to the
     template so the JS knows how often to poll. username/password enable
@@ -654,6 +727,11 @@ def create_app(  # nosec B107
     siem_status returns the SIEM forwarding status shown on the dashboard
     (SiemForwarder.status in src/siem/dispatcher.py); without one, e.g.
     with --web-only, forwarding is reported as not running.
+
+    live_stream_config (the config's live_stream section; the defaults if
+    None) sets up /api/stream, the live event stream. Its LiveStream is
+    app.config["NETSENTRY_LIVE_STREAM"]; call its shutdown() when the
+    server stops.
     """
     app = Flask(__name__)
     app.config["NETSENTRY_DB"] = database
@@ -701,6 +779,8 @@ def create_app(  # nosec B107
         for header, value in SECURITY_HEADERS.items():
             response.headers.setdefault(header, value)
         return response
+
+    _init_live_stream(app, database, live_stream_config or LiveStreamConfig(), clock)
 
     @app.route("/")
     @login_required
