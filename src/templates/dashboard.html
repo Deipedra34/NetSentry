@@ -685,5 +685,219 @@ function refreshDashboard() {
 refreshDashboard();
 setInterval(refreshDashboard, REFRESH_MS);
 </script>
+<script id="live-stream-script">
+// The Live panel: new events pushed over Server-Sent Events (/api/stream).
+// Event text is untrusted (hostnames, DNS names, certificate fields): it is
+// only ever put on the page with textContent on elements made with
+// createElement -- never as HTML, an attribute, a URL or CSS. Colors come
+// from lookups in the fixed tables below, keyed by event type and severity.
+const LIVE = {{ live_stream|tojson }};
+const LIVE_EVENT_TYPES = new Set({{ event_types|tojson }});
+const LIVE_SEVERITY = {{ event_severity|tojson }};
+const LIVE_SEVERITY_LEVELS = {{ severity_levels|tojson }};
+const LIVE_HIGHLIGHT_MS = 2500;
+// readable names for the summary rows; anything else is shown as sent
+const LIVE_TYPE_LABELS = {
+  PORT_SCAN: "port scan", ARP_SPOOF: "ARP spoofing", SYN_FLOOD: "SYN flood",
+  TRAFFIC_ANOMALY: "traffic anomaly", DNS_TUNNEL: "DNS tunnel", TLS_ANOMALY: "TLS anomaly",
+  ML_ANOMALY: "ML anomaly", BRUTE_FORCE: "brute force", ICMP_FLOOD: "ICMP flood",
+  PING_SWEEP: "ping sweep", ICMP_OVERSIZED: "oversized ICMP", DHCP_STARVATION: "DHCP starvation",
+  ROGUE_DHCP_SERVER: "rogue DHCP server", BEACONING: "beaconing", DATA_EXFILTRATION: "data exfiltration",
+  NDP_SPOOF: "NDP spoofing", ROGUE_RA: "rogue RA", RA_FLOOD: "RA flood", ROGUE_DHCPV6_SERVER: "rogue DHCPv6 server",
+};
+
+// --- pure helpers: strings in, strings out --------------------------------
+
+// table[key] only for the table's own keys, so event text such as
+// "constructor" or "__proto__" can't reach Object.prototype
+function liveLookup(table, key) {
+  return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+}
+
+function liveSeverity(type) {
+  const level = liveLookup(LIVE_SEVERITY, type);
+  return LIVE_SEVERITY_LEVELS.includes(level) ? level : "low";
+}
+
+function liveTypeLabel(type) {
+  return liveLookup(LIVE_TYPE_LABELS, type) || String(type ?? "");
+}
+
+// "Mountain View, United States (US), AS15169 Google LLC" from the
+// "[GeoIP: ...]" part GeoIP enrichment appends to an event's details
+function liveCountry(details) {
+  const match = /\[GeoIP: ([^\]]{1,200})\]/.exec(String(details ?? ""));
+  return match ? match[1] : "";
+}
+
+function liveTime(timestamp) {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? String(timestamp ?? "") : date.toLocaleTimeString();
+}
+
+function liveCount(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.floor(number) : 0;
+}
+
+const LIVE_SUMMARY_WHEN = {
+  rate_limit: "in the last second",
+  backlog: "while the stream caught up with a burst",
+  replay: "while this page was away",
+};
+
+// "840 events suppressed in the last second: port scan 600, SYN flood 240"
+function liveSummaryText(data) {
+  const parts = Object.entries(data.by_type || {})
+    .map(([type, count]) => [type, liveCount(count)])
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([type, count]) => `${liveTypeLabel(type)} ${count}`);
+  const when = liveLookup(LIVE_SUMMARY_WHEN, data.reason) || LIVE_SUMMARY_WHEN.rate_limit;
+  const total = liveCount(data.suppressed);
+  return `${total} event${total === 1 ? "" : "s"} suppressed ${when}` + (parts.length ? `: ${parts.join(", ")}` : "") +
+    " (all of them are in the events table)";
+}
+
+function liveDroppedText(data) {
+  const count = liveCount(data.dropped);
+  return `${count} event${count === 1 ? "" : "s"} skipped because this page fell behind (all of them are in the events table)`;
+}
+
+// --- DOM building: createElement and textContent only -----------------------
+
+function liveCell(text, className) {
+  const td = document.createElement("td");
+  if (className) td.className = className;
+  td.textContent = text;
+  return td;
+}
+
+function liveEventRow(ev) {
+  const tr = document.createElement("tr");
+  tr.appendChild(liveCell(liveTime(ev.timestamp)));
+
+  const typeCell = document.createElement("td");
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  // a class only for a type the stylesheet knows, never one made from event text
+  if (LIVE_EVENT_TYPES.has(ev.event_type)) badge.classList.add(ev.event_type);
+  badge.textContent = String(ev.event_type ?? "");
+  typeCell.appendChild(badge);
+  tr.appendChild(typeCell);
+
+  const severity = liveSeverity(ev.event_type);
+  const sevCell = liveCell(severity, "sev");
+  sevCell.classList.add("sev-" + severity);
+  tr.appendChild(sevCell);
+
+  const source = liveCell(String(ev.source_ip ?? ""), "ip");
+  const country = liveCountry(ev.details);
+  if (country) {
+    source.appendChild(document.createElement("br"));
+    const span = document.createElement("span");
+    span.className = "live-country";
+    span.textContent = country;
+    source.appendChild(span);
+  }
+  tr.appendChild(source);
+  tr.appendChild(liveCell(String(ev.details ?? ""), "live-details"));
+  return tr;
+}
+
+function liveNoticeRow(text) {
+  const tr = document.createElement("tr");
+  tr.className = "live-summary";
+  const td = liveCell(text);
+  td.colSpan = 5;
+  tr.appendChild(td);
+  return tr;
+}
+
+// --- the panel ---------------------------------------------------------------
+
+const liveBody = document.getElementById("live-body");
+const liveEmpty = document.getElementById("live-empty");
+
+function liveSetStatus(state, text) {
+  const el = document.getElementById("live-status");
+  el.className = "live-status " + state;
+  document.getElementById("live-status-text").textContent = text;
+}
+
+function liveShowRow(tr) {
+  if (liveEmpty.parentNode) liveEmpty.remove();
+  tr.classList.add("live-new");
+  liveBody.insertBefore(tr, liveBody.firstChild);
+  setTimeout(() => tr.classList.remove("live-new"), LIVE_HIGHLIGHT_MS);
+  while (liveBody.rows.length > LIVE.row_cap) liveBody.lastElementChild.remove();
+}
+
+function liveShowEmpty() {
+  liveBody.replaceChildren(liveEmpty);
+}
+
+function liveParse(message) {
+  try {
+    const data = JSON.parse(message.data);
+    return data && typeof data === "object" ? data : null;
+  } catch (err) {
+    console.error("NetSentry live stream: unreadable frame", err);
+    return null;
+  }
+}
+
+function liveOnEvent(message) {
+  const ev = liveParse(message);
+  if (!ev) return;
+  liveShowRow(liveEventRow(ev));
+  document.getElementById("live-last-event").textContent = "last event " + new Date().toLocaleTimeString();
+}
+
+function liveOnSummary(message) {
+  const data = liveParse(message);
+  if (data) liveShowRow(liveNoticeRow(liveSummaryText(data)));
+}
+
+function liveOnDropped(message) {
+  const data = liveParse(message);
+  if (data) liveShowRow(liveNoticeRow(liveDroppedText(data)));
+}
+
+function liveOnHello(message) {
+  const data = liveParse(message);
+  liveSetStatus("live", "live");
+  if (data && data.resync) {
+    liveShowRow(liveNoticeRow("The event database was reset or restored; showing events from the current database."));
+  }
+}
+
+// the session ended (expired, idle, signed out, account disabled): stop the
+// stream and go to the sign-in page, as the rest of the dashboard does on a 401
+function liveOnAuth() {
+  if (liveSource) liveSource.close();
+  window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname);
+}
+
+let liveSource = null;
+
+function liveConnect() {
+  if (!LIVE.enabled || typeof EventSource === "undefined") return;
+  liveSetStatus("connecting", "connecting\u2026");
+  const source = new EventSource("/api/stream");
+  liveSource = source;
+  source.addEventListener("hello", liveOnHello);
+  source.addEventListener("event", liveOnEvent);
+  source.addEventListener("summary", liveOnSummary);
+  source.addEventListener("dropped", liveOnDropped);
+  source.addEventListener("auth", liveOnAuth);
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) liveSetStatus("offline", "offline");
+    else liveSetStatus("reconnecting", "reconnecting\u2026");
+  };
+}
+
+liveConnect();
+</script>
 </body>
 </html>
