@@ -791,6 +791,14 @@ def _init_live_stream(
         response.call_on_close(cleanup)
         return response
 
+    @app.route("/api/stream/status")
+    @login_required
+    def api_stream_status() -> Any:
+        """Read-only live stream status for both roles: whether it's on,
+        how many streams are open (counts only, never who or from where),
+        the limits, the poll interval and whether the poller is running."""
+        return jsonify(hub.status())
+
 
 # bandit B107: an empty password means legacy Basic Auth is off, not a credential
 def create_app(  # nosec B107
