@@ -935,6 +935,28 @@ document.getElementById("live-clear").addEventListener("click", () => {
   liveShowEmpty();
 });
 
+// --- the summary cards, counted up as events arrive ---------------------------
+
+// the types that have a card at the top of the page
+const LIVE_STAT_TYPES = new Set(["PORT_SCAN", "ARP_SPOOF", "SYN_FLOOD", "TRAFFIC_ANOMALY"]);
+// event frames still to come that replay events the cards already count
+let liveReplayRemaining = 0;
+
+function liveBump(id, by) {
+  const el = document.getElementById(id);
+  const text = el ? el.textContent.trim() : "";
+  // nothing to add to until the first /api/stats has filled the card in
+  if (!el || !/^[0-9]+$/.test(text)) return;
+  el.textContent = String(Number(text) + by);
+}
+
+function liveCountEvents(type, count) {
+  const by = liveCount(count);
+  if (!by) return;
+  liveBump("stat-total", by);
+  if (LIVE_STAT_TYPES.has(type)) liveBump("stat-" + type, by);
+}
+
 function liveParse(message) {
   try {
     const data = JSON.parse(message.data);
@@ -951,12 +973,19 @@ function liveOnEvent(message) {
   const tr = liveEventRow(ev);
   liveRowTypes.set(tr, String(ev.event_type ?? ""));
   liveAdd(tr);
+  if (liveReplayRemaining > 0) liveReplayRemaining -= 1;
+  else liveCountEvents(ev.event_type, 1);
   document.getElementById("live-last-event").textContent = "last event " + new Date().toLocaleTimeString();
 }
 
 function liveOnSummary(message) {
   const data = liveParse(message);
-  if (data) liveAdd(liveNoticeRow(liveSummaryText(data)));
+  if (!data) return;
+  liveAdd(liveNoticeRow(liveSummaryText(data)));
+  // a replay summary covers events from before this page's counts
+  if (data.reason !== "replay") {
+    for (const [type, count] of Object.entries(data.by_type || {})) liveCountEvents(type, count);
+  }
 }
 
 function liveOnDropped(message) {
@@ -967,6 +996,7 @@ function liveOnDropped(message) {
 function liveOnHello(message) {
   const data = liveParse(message);
   liveSetStatus("live");
+  liveReplayRemaining = data ? liveCount(data.replayed) : 0;
   if (data && data.resync) {
     liveAdd(liveNoticeRow("The event database was reset or restored; showing events from the current database."));
   }
