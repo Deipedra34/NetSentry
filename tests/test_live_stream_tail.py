@@ -3,6 +3,7 @@ read-only tail reader (src/live_stream/tail.py)."""
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -185,7 +186,9 @@ def test_locked_database_raises_for_the_caller_to_retry(file_db: Database) -> No
 
 
 def test_reader_handles_paths_with_uri_special_characters(tmp_path: Path) -> None:
-    db = Database(tmp_path / "odd name #1?.db")
+    # characters a file: URI must escape; "?" can't be in a Windows file name
+    name = "odd name #1 %41&.db" if os.name == "nt" else "odd name #1 %41&?.db"
+    db = Database(tmp_path / name)
     _log(db, 2)
     assert len(TailReader(db).events_after(0, 10).rows) == 2
     db.close()
