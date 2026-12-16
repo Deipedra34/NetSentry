@@ -313,6 +313,10 @@
       <div class="live-controls">
         <span class="live-status connecting" id="live-status"><span class="live-dot"></span><span id="live-status-text">connecting&hellip;</span></span>
         <span class="live-status" id="live-last-event"></span>
+        <button type="button" class="nav-button" id="live-new-events" hidden></button>
+        <button type="button" class="nav-button" id="live-pause" aria-pressed="false">Pause</button>
+        <button type="button" class="nav-button" id="live-clear"
+                title="Clears this panel only; every event stays in the database">Clear view</button>
       </div>
     </div>
     <div class="live-notice" id="live-notice" hidden></div>
@@ -837,6 +841,46 @@ function liveShowEmpty() {
   liveBody.replaceChildren(liveEmpty);
 }
 
+// paused: new rows wait here (at most row_cap, the oldest go first) until
+// the "N new events" button or Resume puts them on screen
+let livePaused = false;
+const livePending = [];
+
+function liveUpdatePending() {
+  const button = document.getElementById("live-new-events");
+  button.hidden = livePending.length === 0;
+  button.textContent = `${livePending.length} new event${livePending.length === 1 ? "" : "s"}`;
+}
+
+function liveAdd(tr) {
+  if (!livePaused) {
+    liveShowRow(tr);
+    return;
+  }
+  livePending.push(tr);
+  while (livePending.length > LIVE.row_cap) livePending.shift();
+  liveUpdatePending();
+}
+
+function liveFlushPending() {
+  livePending.splice(0).forEach(liveShowRow);
+  liveUpdatePending();
+}
+
+document.getElementById("live-pause").addEventListener("click", (e) => {
+  livePaused = !livePaused;
+  e.currentTarget.textContent = livePaused ? "Resume" : "Pause";
+  e.currentTarget.setAttribute("aria-pressed", livePaused ? "true" : "false");
+  if (!livePaused) liveFlushPending();
+});
+document.getElementById("live-new-events").addEventListener("click", liveFlushPending);
+// clears this panel only -- nothing is deleted anywhere
+document.getElementById("live-clear").addEventListener("click", () => {
+  livePending.length = 0;
+  liveUpdatePending();
+  liveShowEmpty();
+});
+
 function liveParse(message) {
   try {
     const data = JSON.parse(message.data);
@@ -850,25 +894,25 @@ function liveParse(message) {
 function liveOnEvent(message) {
   const ev = liveParse(message);
   if (!ev) return;
-  liveShowRow(liveEventRow(ev));
+  liveAdd(liveEventRow(ev));
   document.getElementById("live-last-event").textContent = "last event " + new Date().toLocaleTimeString();
 }
 
 function liveOnSummary(message) {
   const data = liveParse(message);
-  if (data) liveShowRow(liveNoticeRow(liveSummaryText(data)));
+  if (data) liveAdd(liveNoticeRow(liveSummaryText(data)));
 }
 
 function liveOnDropped(message) {
   const data = liveParse(message);
-  if (data) liveShowRow(liveNoticeRow(liveDroppedText(data)));
+  if (data) liveAdd(liveNoticeRow(liveDroppedText(data)));
 }
 
 function liveOnHello(message) {
   const data = liveParse(message);
   liveSetStatus("live", "live");
   if (data && data.resync) {
-    liveShowRow(liveNoticeRow("The event database was reset or restored; showing events from the current database."));
+    liveAdd(liveNoticeRow("The event database was reset or restored; showing events from the current database."));
   }
 }
 
