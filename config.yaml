@@ -567,6 +567,26 @@ auth:
 #   idle_timeout_minutes: 30
 #   cookie_secure: "true"
 
+# Live event stream: the dashboard's "Live" panel receives new events
+# within about poll_interval_ms over Server-Sent Events (/api/stream),
+# without reloading the page. The stream reads new events from the
+# database, so it also works with --web-only next to a separate capture
+# process. It follows the same login rules as the rest of the dashboard.
+# Behind a reverse proxy, turn response buffering off for /api/stream.
+# See README.md "Live Event Stream".
+live_stream:
+  enabled: true
+  poll_interval_ms: 1000 # how often new events are read from the database (minimum 250)
+  heartbeat_seconds: 15 # keep-alive comments on an idle stream, so proxies keep it open
+  max_clients: 50 # open streams in total (one per open dashboard tab)...
+  max_clients_per_user: 5 # ...per signed-in user...
+  max_clients_per_ip: 10 # ...and per client address
+  client_queue_size: 500 # events waiting for a slow client before the oldest are dropped
+  max_events_per_second: 20 # per client; the rest of a burst is summarized, never lost from the database
+  batch_size: 100 # events read per poll
+  replay_on_connect: 25 # recent events a newly opened dashboard shows first
+  session_recheck_seconds: 30 # how often an open stream re-checks the login session
+
 # Manual blocking from the dashboard's Blocked IPs page (/blocks) and the
 # CLI (--block, --unblock): block or unblock IPs and CIDR ranges by hand,
 # change how long a block lasts, and review the block history and an audit
