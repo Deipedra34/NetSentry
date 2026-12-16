@@ -346,6 +346,80 @@ def _row_to_threat_intel(row: sqlite3.Row) -> ThreatIntelResult:
     )
 
 
+@dataclass
+class EventBatch:
+    """Events read for the live stream (src/live_stream/): each with its
+    cached threat intel lookup (or None), oldest first, plus the events
+    table's highest id at the time of the read (0 for an empty table)."""
+
+    rows: List[Tuple[Event, Optional[ThreatIntelResult]]]
+    max_id: int
+
+    @property
+    def last_id(self) -> Optional[int]:
+        """The id of the newest event in the batch, None if it's empty."""
+        return self.rows[-1][0].id if self.rows else None
+
+
+# The live stream's tail query: one statement that returns the events after
+# a given id (bounded, oldest first) joined with their threat intel, plus
+# the table's current maximum id -- the outer LEFT JOIN keeps one row with
+# NULL event columns when nothing is new, so max_id always comes back.
+_TAIL_QUERY = (
+    "SELECT m.max_id AS max_id, e.id AS id, e.timestamp AS timestamp, "
+    "e.source_ip AS source_ip, e.event_type AS event_type, e.details AS details, "
+    "t.source_ip AS ti_source_ip, t.checked_at AS ti_checked_at, "
+    "t.abuseipdb_score AS ti_abuseipdb_score, t.abuseipdb_reports AS ti_abuseipdb_reports, "
+    "t.virustotal_malicious_count AS ti_virustotal_malicious_count, "
+    "t.virustotal_total_engines AS ti_virustotal_total_engines, "
+    "t.raw_response_summary AS ti_raw_response_summary "
+    "FROM (SELECT COALESCE(MAX(id), 0) AS max_id FROM events) AS m "
+    "LEFT JOIN (SELECT id, timestamp, source_ip, event_type, details FROM events "
+    "WHERE id > ? AND id <= ? ORDER BY id LIMIT ?) AS e ON 1 = 1 "
+    "LEFT JOIN threat_intel_cache AS t ON t.source_ip = e.source_ip "
+    "ORDER BY e.id"
+)
+# no upper bound: larger than any SQLite integer primary key can be
+_MAX_EVENT_ID = 2**63 - 1
+
+
+def _row_to_tail_entry(row: sqlite3.Row) -> Tuple[Event, Optional[ThreatIntelResult]]:
+    event = Event(
+        id=row["id"],
+        timestamp=datetime.fromisoformat(row["timestamp"]),
+        source_ip=row["source_ip"],
+        event_type=row["event_type"],
+        details=row["details"],
+    )
+    intel = None
+    if row["ti_source_ip"] is not None:
+        intel = ThreatIntelResult(
+            source_ip=row["ti_source_ip"],
+            checked_at=datetime.fromisoformat(row["ti_checked_at"]),
+            abuseipdb_score=row["ti_abuseipdb_score"],
+            abuseipdb_reports=row["ti_abuseipdb_reports"],
+            virustotal_malicious_count=row["ti_virustotal_malicious_count"],
+            virustotal_total_engines=row["ti_virustotal_total_engines"],
+            raw_response_summary=row["ti_raw_response_summary"],
+        )
+    return event, intel
+
+
+def query_events_after(
+    conn: sqlite3.Connection, after_id: int, limit: int, up_to_id: Optional[int] = None
+) -> EventBatch:
+    """At most limit events with an id greater than after_id (and at most
+    up_to_id, when given), oldest first, plus the table's maximum id. Takes
+    a connection so the live stream can run it on its own short-lived
+    read-only connection; Database.events_after() runs it on the shared one."""
+    cursor = conn.cursor()
+    cursor.row_factory = sqlite3.Row
+    upper = _MAX_EVENT_ID if up_to_id is None else up_to_id
+    rows = cursor.execute(_TAIL_QUERY, (after_id, upper, max(0, limit))).fetchall()
+    max_id = int(rows[0]["max_id"]) if rows else 0
+    return EventBatch([_row_to_tail_entry(row) for row in rows if row["id"] is not None], max_id)
+
+
 def _row_to_audit_entry(row: sqlite3.Row) -> AuditEntry:
     return AuditEntry(
         id=row["id"],
@@ -483,6 +557,12 @@ class Database:
             )
             for row in rows
         ]
+
+    def events_after(self, after_id: int, limit: int, up_to_id: Optional[int] = None) -> EventBatch:
+        """query_events_after() on this database's own connection -- for an
+        in-memory database, which no second connection can open."""
+        with self._lock:
+            return query_events_after(self._conn, after_id, limit, up_to_id)
 
     def count_events(self) -> int:
         """total row count, used for the stats endpoint"""
