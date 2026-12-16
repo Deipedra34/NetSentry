@@ -86,6 +86,29 @@ services:
     # then set path: "siem/netsentry-events.ndjson" and point Wazuh, Filebeat
     # or the Splunk Universal Forwarder on the host at ./siem.
     # See README.md "SIEM and Syslog Forwarding".
+    #
+    # Live event stream (live_stream: in config.yaml): the dashboard's Live
+    # panel keeps one long-lived Server-Sent Events request open to
+    # /api/stream. Nothing to set up here -- with host networking the browser
+    # talks to the app directly. If you put a reverse proxy (nginx, Caddy,
+    # Traefik) in front of the dashboard, it must not buffer or compress that
+    # response and must not time it out early. For nginx:
+    #   location /api/stream {
+    #       proxy_pass http://127.0.0.1:5000;
+    #       proxy_http_version 1.1;
+    #       proxy_set_header Host $http_host;   # the origin check compares it
+    #       proxy_set_header Connection "";
+    #       proxy_buffering off;          # the app also sends X-Accel-Buffering: no
+    #       proxy_cache off;
+    #       gzip off;
+    #       proxy_read_timeout 1h;        # well above live_stream.heartbeat_seconds
+    #   }
+    # The stream refuses requests whose Origin doesn't match the Host header,
+    # hence passing the browser's Host on. The per-IP limit (max_clients_per_ip)
+    # uses the address the app sees, so behind a proxy every browser counts
+    # as the proxy's address -- raise the limit to match. X-Forwarded-For is
+    # never trusted. No proxy is added to this file. See README.md
+    # "Live Event Stream".
     volumes:
       - ./data:/app/data          # database (incl. dashboard users), session key, ML model, JA3 blocklist, GeoIP databases
       - ./captures:/app/captures  # PCAP exports
