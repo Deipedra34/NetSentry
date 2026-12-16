@@ -511,6 +511,26 @@ def _siem_not_running(config: Config) -> Dict[str, Any]:
     return {"enabled": bool(config.siem.enabled), "running": False, "destinations": []}
 
 
+# dashboards started on a background thread by run_web_dashboard, so
+# main() can end their live streams before it closes the database
+_background_dashboards: List[Any] = []
+
+
+def stop_live_stream(app: Any) -> None:
+    """Ends every open live event stream of a dashboard app and stops its
+    poller thread (see src/live_stream/hub.py) -- on shutdown."""
+    hub = app.config.get("NETSENTRY_LIVE_STREAM")
+    if hub is not None:
+        hub.shutdown()
+
+
+def stop_background_dashboards() -> None:
+    """stop_live_stream() for every dashboard run_web_dashboard started in
+    the background."""
+    while _background_dashboards:
+        stop_live_stream(_background_dashboards.pop())
+
+
 def run_web_dashboard(
     database: Database, config: Config, blocking: bool, siem: Optional[SiemForwarder] = None
 ) -> Optional[threading.Thread]:
@@ -521,6 +541,11 @@ def run_web_dashboard(
     you Ctrl+C it). blocking=False spins it up on a daemon thread instead and
     returns right away, which is what we want when the sniffer also needs the
     main thread.
+
+    The server always runs threaded (one thread per connection): each open
+    live event stream (/api/stream) holds a connection for as long as its
+    dashboard tab is open, and a single-threaded server would let one of
+    them block every other request.
     """
     from src.block_management import BlockManager
     from src.web import create_app
@@ -539,6 +564,7 @@ def run_web_dashboard(
         block_manager=BlockManager(config, database),
         bind_host=config.web.host,
         siem_status=siem.status if siem is not None else lambda: _siem_not_running(config),
+        live_stream_config=config.live_stream,
     )
 
     ssl_context = None
@@ -557,14 +583,19 @@ def run_web_dashboard(
             debug=False,
             use_reloader=False,
             ssl_context=ssl_context,
+            threaded=True,
         )
 
     url = f"{scheme}://{config.web.host}:{config.web.port}"
     if blocking:
         logger.info("Starting web dashboard at %s", url)
-        _run()
+        try:
+            _run()
+        finally:
+            stop_live_stream(app)
         return None
 
+    _background_dashboards.append(app)
     thread = threading.Thread(target=_run, name="netsentry-web", daemon=True)
     thread.start()
     logger.info("Web dashboard running at %s", url)
@@ -734,6 +765,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if siem is not None:
             siem.close()
         notifier.close()
+        # open live streams read the database: end them first
+        stop_background_dashboards()
         database.close()
 
     return 0
