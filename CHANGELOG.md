@@ -7,6 +7,52 @@ dates; the entries are taken from the commit history of each tag.
 
 ## [Unreleased]
 
+## [3.5.0] - 2026-12-16
+
+### Added
+
+- A live event stream for the dashboard: `GET /api/stream` sends new events
+  as Server-Sent Events within about a poll interval (1 second by default)
+  of detection. It reads the `events` table with the event id as its
+  cursor, so it also works with `--web-only` next to a separate capture
+  process. No new dependencies.
+- A **Live** panel on the dashboard: newest events on top, at most 200
+  rows, pause and resume with a count of new events, type and severity
+  filters, a clear-view button and a connection status with the time of the
+  last event. The summary cards update live and the charts refresh at most
+  once every five seconds.
+- `Last-Event-ID` resume without gaps or duplicates, a replay of the newest
+  events on connect, and a resync when the database is reset.
+- Burst handling: each client gets at most `max_events_per_second` events
+  per second and a summary of the rest by type; a client that falls behind
+  loses its oldest queued entries and gets one notice.
+- `GET /api/stream/status`: whether the stream is on, open stream counts,
+  limits, poller state and whether the database uses WAL mode.
+- The new `live_stream` section of `config.yaml` (poll interval, heartbeat,
+  connection limits, queue size, rate limit, batch size, replay size and
+  session recheck interval). Unsafe values are clamped with a warning.
+- `docs/live-stream-design.md`, the design of the stream, and reverse
+  proxy notes in the README and `docker-compose.yml`.
+
+### Changed
+
+- While the stream is healthy, the dashboard no longer re-fetches the
+  events table and stats on every `web.refresh_interval`; blocked IPs and
+  SIEM status still refresh on it. It falls back to the old polling when
+  the stream fails three times in a row and tries the stream again every
+  two minutes. A tab hidden for a minute closes its stream and resumes it
+  when shown again.
+- Every entry point starts the web server with `threaded=True` explicitly,
+  since each open stream holds a request thread.
+- Open streams are limited per server (`max_clients`), per user and per
+  client address; a refused stream gets `429` with `Retry-After`.
+- With dashboard authentication, open streams re-check their session and
+  end with an `auth` frame when it expires, goes idle, is signed out, or the
+  account is disabled or deleted. The stream request itself doesn't count
+  as session activity.
+- The desktop app passes its `live_stream` settings to the dashboard and
+  ends open streams before closing the database.
+
 ## [3.4.0] - 2026-12-11
 
 ### Added
@@ -310,7 +356,8 @@ dates; the entries are taken from the commit history of each tag.
   ARP spoofing, SYN flood and traffic anomaly detectors, SQLite event
   storage, the web dashboard, and a native desktop app launcher.
 
-[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.4.0...HEAD
+[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.5.0...HEAD
+[3.5.0]: https://github.com/Deipedra34/NetSentry/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/Deipedra34/NetSentry/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/Deipedra34/NetSentry/compare/v3.2.0...v3.3.0
 [3.2.0]: https://github.com/Deipedra34/NetSentry/compare/v3.1.0...v3.2.0
