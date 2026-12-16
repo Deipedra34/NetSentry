@@ -361,11 +361,13 @@ class EventBatch:
         return self.rows[-1][0].id if self.rows else None
 
 
-# The live stream's tail query: one statement that returns the events after
-# a given id (bounded, oldest first) joined with their threat intel, plus
-# the table's current maximum id -- the outer LEFT JOIN keeps one row with
-# NULL event columns when nothing is new, so max_id always comes back.
-_TAIL_QUERY = (
+# The live stream's tail query: one statement that returns the events in an
+# id range (bounded, always returned oldest first) joined with their threat
+# intel, plus the table's current maximum id -- the outer LEFT JOIN keeps
+# one row with NULL event columns when nothing is new, so max_id always
+# comes back. {order} picks which end of the range the LIMIT keeps: ASC the
+# oldest events (the poller's tail), DESC the newest (a client's replay).
+_TAIL_TEMPLATE = (
     "SELECT m.max_id AS max_id, e.id AS id, e.timestamp AS timestamp, "
     "e.source_ip AS source_ip, e.event_type AS event_type, e.details AS details, "
     "t.source_ip AS ti_source_ip, t.checked_at AS ti_checked_at, "
@@ -375,9 +377,14 @@ _TAIL_QUERY = (
     "t.raw_response_summary AS ti_raw_response_summary "
     "FROM (SELECT COALESCE(MAX(id), 0) AS max_id FROM events) AS m "
     "LEFT JOIN (SELECT id, timestamp, source_ip, event_type, details FROM events "
-    "WHERE id > ? AND id <= ? ORDER BY id LIMIT ?) AS e ON 1 = 1 "
+    "WHERE id > ? AND id <= ? ORDER BY id {order} LIMIT ?) AS e ON 1 = 1 "
     "LEFT JOIN threat_intel_cache AS t ON t.source_ip = e.source_ip "
     "ORDER BY e.id"
+)
+_TAIL_QUERY = _TAIL_TEMPLATE.format(order="ASC")
+_LATEST_QUERY = _TAIL_TEMPLATE.format(order="DESC")
+_TYPE_COUNTS_BETWEEN_QUERY = (
+    "SELECT event_type, COUNT(*) AS c FROM events WHERE id > ? AND id <= ? GROUP BY event_type"
 )
 # no upper bound: larger than any SQLite integer primary key can be
 _MAX_EVENT_ID = 2**63 - 1
@@ -412,12 +419,33 @@ def query_events_after(
     up_to_id, when given), oldest first, plus the table's maximum id. Takes
     a connection so the live stream can run it on its own short-lived
     read-only connection; Database.events_after() runs it on the shared one."""
+    upper = _MAX_EVENT_ID if up_to_id is None else up_to_id
+    return _run_tail(conn, _TAIL_QUERY, after_id, upper, limit)
+
+
+def query_latest_events(
+    conn: sqlite3.Connection, up_to_id: int, limit: int, after_id: int = 0
+) -> EventBatch:
+    """The newest limit events with an id greater than after_id and at most
+    up_to_id, returned oldest first, plus the table's maximum id -- what a
+    newly connected live stream client replays first."""
+    return _run_tail(conn, _LATEST_QUERY, after_id, up_to_id, limit)
+
+
+def _run_tail(conn: sqlite3.Connection, query: str, after_id: int, up_to_id: int, limit: int) -> EventBatch:
     cursor = conn.cursor()
     cursor.row_factory = sqlite3.Row
-    upper = _MAX_EVENT_ID if up_to_id is None else up_to_id
-    rows = cursor.execute(_TAIL_QUERY, (after_id, upper, max(0, limit))).fetchall()
+    rows = cursor.execute(query, (after_id, up_to_id, max(0, limit))).fetchall()
     max_id = int(rows[0]["max_id"]) if rows else 0
     return EventBatch([_row_to_tail_entry(row) for row in rows if row["id"] is not None], max_id)
+
+
+def query_type_counts_between(conn: sqlite3.Connection, after_id: int, up_to_id: int) -> Dict[str, int]:
+    """Events per type with an id greater than after_id and at most
+    up_to_id -- how the live stream summarizes events it doesn't send one
+    by one (a backlog after a flood, or a long gap on reconnect)."""
+    rows = conn.execute(_TYPE_COUNTS_BETWEEN_QUERY, (after_id, up_to_id)).fetchall()
+    return {str(row[0]): int(row[1]) for row in rows}
 
 
 def _row_to_audit_entry(row: sqlite3.Row) -> AuditEntry:
@@ -563,6 +591,16 @@ class Database:
         in-memory database, which no second connection can open."""
         with self._lock:
             return query_events_after(self._conn, after_id, limit, up_to_id)
+
+    def latest_events(self, up_to_id: int, limit: int, after_id: int = 0) -> EventBatch:
+        """query_latest_events() on this database's own connection."""
+        with self._lock:
+            return query_latest_events(self._conn, up_to_id, limit, after_id)
+
+    def event_type_counts_between(self, after_id: int, up_to_id: int) -> Dict[str, int]:
+        """query_type_counts_between() on this database's own connection."""
+        with self._lock:
+            return query_type_counts_between(self._conn, after_id, up_to_id)
 
     def count_events(self) -> int:
         """total row count, used for the stats endpoint"""
