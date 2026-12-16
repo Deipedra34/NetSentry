@@ -156,3 +156,82 @@ events table and the next page load show the enriched text.
 - Summary frames carry the highest id they cover, so a reconnect after a
   summary does not replay the suppressed events. `hello`, `dropped` and
   `auth` frames carry no id and do not move the browser's cursor.
+
+## Frame format
+
+Every frame is built by `src/live_stream/serializer.py` from a fixed list of
+field names. Values are never concatenated from event text:
+
+- `data:` is always one `json.dumps(..., ensure_ascii=True)` line, the same
+  escaping the JSON API uses, so newlines, `\r`, U+2028/U+2029 and every
+  other control or non-ASCII character in event text become `\n`-style
+  escapes. A DNS name or certificate field that contains `\n\ndata: ...` or
+  `id: 999` is just characters inside a JSON string.
+- `id:` is an integer, and `event:` is one of the fixed names `hello`,
+  `event`, `summary`, `dropped` and `auth`. Both are still stripped of
+  CR, LF and NUL before they are written, so no value can start a new field
+  or frame.
+- The event payload is `Event.to_dict()` plus `threat_intel`, exactly the
+  fields of `/api/events`. Nothing else from the database (users, webhook
+  URLs, API keys, password hashes) is ever read by the stream.
+- Heartbeats are SSE comments (`: keep-alive`), which `EventSource` ignores.
+- The first frame carries `retry:`, the reconnect delay the browser should
+  use.
+
+## Security
+
+- **Same rules as the other API endpoints.** `/api/stream` and
+  `/api/stream/status` use `@login_required`: with `auth.enabled` a signed-in
+  viewer or admin is needed and a request without a session gets the usual
+  `401` JSON; with auth off they behave like the other endpoints (legacy
+  Basic Auth still applies if configured) and log nothing extra.
+- **Read-only.** The stream is a `GET` with no parameters that change
+  anything. Blocking, unblocking and every other change stay on their
+  existing CSRF-protected admin endpoints.
+- **No tokens in URLs.** The stream is authenticated by the session cookie
+  only. The one query parameter, `last_event_id`, is a number.
+- **Origin check.** Browsers send an `Origin` header on cross-origin
+  `EventSource` requests. When one is present, its host and port must match
+  the request's `Host`, otherwise the request is refused with `403`, so a
+  page on another site cannot hold a stream open through a signed-in
+  browser (it could not read it anyway without CORS headers, which the
+  dashboard never sends).
+- **Connection limits.** `max_clients`, `max_clients_per_user` and
+  `max_clients_per_ip` are enforced with thread-safe counters before a
+  stream starts; a refused request gets `429` with `Retry-After`. Counters
+  are released on every way a stream can end. The client address is
+  `request.remote_addr`, as everywhere else in the dashboard; NetSentry has
+  no trusted-proxy setting, so `X-Forwarded-For` is ignored. Behind a
+  reverse proxy every client therefore shares the proxy's address and
+  `max_clients_per_ip` applies to all of them together.
+- **Untrusted text in the browser.** The Live panel builds its rows with
+  `document.createElement` and `textContent` only: no `innerHTML`,
+  `insertAdjacentHTML` or inline handlers, and event data never becomes a
+  URL, an attribute or CSS. Colours come from lookups in fixed maps keyed by
+  event type and severity.
+
+## Session enforcement on open streams
+
+A stream can stay open for hours, longer than a login session may live. With
+`auth.enabled`, each stream remembers its session (user id and sign-in
+time) and closes itself with a final `auth` frame, then ends, when:
+
+| Reason | Checked |
+|---|---|
+| `expired`: the session is older than `auth.session_lifetime_minutes` | every `session_recheck_seconds` |
+| `idle`: no request from that session for `auth.idle_timeout_minutes` | every `session_recheck_seconds` |
+| `disabled` / `deleted`: the account was disabled or deleted | every `session_recheck_seconds` (one user lookup) |
+| `logged_out`: the session signed out (`POST /logout`) | immediately |
+
+Heartbeats and the stream itself are not user activity: opening
+`/api/stream` does not refresh the session's idle timer, and an open stream
+never extends it. Every other dashboard request from the same session does,
+exactly as before 3.5.0, and the stream learns about it through an
+in-memory activity record that the request hooks update. The dashboard
+reacts to an `auth` frame by closing the stream and going to the sign-in
+page. A browser that reconnects anyway gets `401`, because the same checks
+run for every request.
+
+Logout is per session: signing out in one browser closes that browser's
+streams (all its tabs share the cookie) but not streams of the same user in
+another browser.
