@@ -734,6 +734,35 @@ class WebConfig:
 
 
 @dataclass
+class LiveStreamConfig:
+    """The dashboard's live event stream (/api/stream, Server-Sent Events)
+    -- see src/live_stream/ and README.md "Live Event Stream". Values that
+    would be unsafe are clamped by check_live_stream_config() below."""
+
+    enabled: bool = True
+    # how often the shared poller reads new events from the database
+    # (minimum 250); the stream's latency is about this long
+    poll_interval_ms: int = 1000
+    # comment lines sent on an idle stream so proxies keep it open
+    heartbeat_seconds: int = 15
+    # open streams at most: in total, per signed-in user, per client address
+    max_clients: int = 50
+    max_clients_per_user: int = 5
+    max_clients_per_ip: int = 10
+    # events waiting for one slow client before the oldest are dropped
+    client_queue_size: int = 500
+    # events sent to one client per second; the rest of a burst is
+    # summarized ("+N more"), the database still has every event
+    max_events_per_second: int = 20
+    # events read from the database per poll
+    batch_size: int = 100
+    # recent events a newly connected client receives first
+    replay_on_connect: int = 25
+    # how often an open stream re-checks its login session
+    session_recheck_seconds: int = 30
+
+
+@dataclass
 class Config:
     """Top-level NetSentry configuration."""
 
@@ -763,6 +792,7 @@ class Config:
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     web: WebConfig = field(default_factory=WebConfig)
     auth: AuthConfig = field(default_factory=AuthConfig)
+    live_stream: LiveStreamConfig = field(default_factory=LiveStreamConfig)
     block_management: BlockManagementConfig = field(default_factory=BlockManagementConfig)
     notifications: NotificationsConfig = field(default_factory=NotificationsConfig)
     pcap_export: PcapExportConfig = field(default_factory=PcapExportConfig)
