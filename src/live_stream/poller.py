@@ -106,13 +106,18 @@ class SharedPoller:
         logger.debug("Live stream poller started")
 
     def stop(self, join_timeout: Optional[float] = None) -> None:
-        """Stops polling. With join_timeout, waits that long for the thread
-        to finish (never when called from the poller thread itself)."""
+        """Stops polling and forgets the cursor, so the next start() begins
+        at the then-current maximum instead of sending everything written
+        while nobody was watching (a client resuming with Last-Event-ID
+        gets its gap from its own replay). With join_timeout, waits that
+        long for the thread to finish (never when called from the poller
+        thread itself)."""
         with self.lock:
             stop, thread = self._stop, self._thread
             if stop is not None:
                 stop.set()
             self._thread = None
+            self.cursor = None
         if join_timeout is not None and thread is not None and thread is not threading.current_thread():
             thread.join(join_timeout)
         logger.debug("Live stream poller stopped")
