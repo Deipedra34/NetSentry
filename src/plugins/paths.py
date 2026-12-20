@@ -11,9 +11,10 @@ paths relative to the plugin directory.
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 from src.plugins.naming import PluginRefused, validate_name
 
@@ -130,3 +131,42 @@ def locate_plugin(name: str, directory: Path) -> PluginLocation:
             raise PluginRefused(f"{shown} has no __init__.py")
         return PluginLocation(name, directory, "package", root, tuple(_package_files(root, directory, shown)))
     raise PluginRefused(f"neither {folder}/{name}.py nor {folder}/{name}/ exists")
+
+
+def _writable_by_others(mode: int) -> bool:
+    return bool(mode & (stat.S_IWGRP | stat.S_IWOTH))
+
+
+def check_permissions(
+    location: PluginLocation,
+    os_name: str = os.name,
+    euid: Optional[int] = None,
+) -> None:
+    """POSIX only: refuses a plugin directory not owned by the current user
+    or root, or writable by its group or everyone, and plugin files and
+    package folders writable by their group or everyone -- anyone who can
+    write there could make NetSentry run their code. Skipped on Windows,
+    where mode bits don't describe the ACLs (docs/plugins.md)."""
+    if os_name == "nt":
+        return
+    user = os.geteuid() if euid is None else euid  # type: ignore[attr-defined,unused-ignore]
+    folder = location.directory.name
+    directory = location.directory.stat()
+    if directory.st_uid not in (user, 0):
+        raise PluginRefused(
+            f"the plugin directory {folder!r} is owned by uid {directory.st_uid}, not by NetSentry's user "
+            f"(uid {user}) or root"
+        )
+    if _writable_by_others(directory.st_mode):
+        raise PluginRefused(
+            f"the plugin directory {folder!r} is writable by its group or everyone; run: chmod go-w {folder}"
+        )
+    folders: Set[Path] = set()
+    if location.kind == "package":
+        for path in location.files:
+            folders.update(parent for parent in path.parents if location.root in parent.parents)
+        folders.add(location.root)
+    for path in sorted(folders) + list(location.files):
+        if _writable_by_others(path.lstat().st_mode):
+            shown = f"{folder}/{path.relative_to(location.directory).as_posix()}"
+            raise PluginRefused(f"{shown} is writable by its group or everyone; run: chmod go-w {shown}")
