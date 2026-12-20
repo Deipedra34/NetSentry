@@ -13,12 +13,15 @@ not a sandbox (docs/plugin-design.md).
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Dict, Optional, Tuple
+from dataclasses import dataclass, field, fields
+from datetime import datetime
+from operator import attrgetter
+from typing import Any, Dict, Optional, Tuple
 
 __all__ = [
     "API_VERSION",
     "SEVERITIES",
+    "PacketView",
     "PluginEvent",
     "PluginInfo",
 ]
@@ -77,3 +80,98 @@ class PluginEvent:
     destination_ip: Optional[str] = None
     destination_port: Optional[int] = None
     severity: Optional[str] = None
+
+
+@dataclass(frozen=True, slots=True)
+class PacketView:
+    """A read-only snapshot of one captured packet, as plugins see it.
+
+    The same fields as src/packet_info.py's PacketInfo (see there for what
+    each one means and when it is set), copied once per packet and shared
+    by every plugin, so it can't be changed: assigning to a field raises
+    an error, and the sequence fields are tuples. It holds headers and
+    parsed fields only -- never a Scapy object and never payload bytes.
+    Every text field comes from the network: treat it as untrusted.
+    """
+
+    timestamp: float
+    src_ip: Optional[str] = None
+    dst_ip: Optional[str] = None
+    src_mac: Optional[str] = None
+    dst_mac: Optional[str] = None
+    protocol: Optional[str] = None
+    src_port: Optional[int] = None
+    dst_port: Optional[int] = None
+    tcp_flags: Optional[str] = None
+    icmp_type: Optional[int] = None
+    icmp_code: Optional[int] = None
+    is_arp: bool = False
+    arp_op: Optional[int] = None
+    dns_qname: Optional[str] = None
+    dns_qtype: Optional[str] = None
+    tls_ja3: Optional[str] = None
+    tls_cert_subject: Optional[str] = None
+    tls_cert_issuer: Optional[str] = None
+    tls_cert_not_before: Optional[datetime] = None
+    tls_cert_not_after: Optional[datetime] = None
+    dhcp_message_type: Optional[str] = None
+    dhcp_chaddr: Optional[str] = None
+    dhcp_server_id: Optional[str] = None
+    length: int = 0
+    ip_length: Optional[int] = None
+    ip_version: Optional[int] = None
+    hop_limit: Optional[int] = None
+    flow_label: Optional[int] = None
+    ipv6_extension_headers: Optional[Tuple[str, ...]] = None
+    is_fragment: Optional[bool] = None
+    ndp_target: Optional[str] = None
+    ndp_lladdr: Optional[str] = None
+    ndp_override: Optional[bool] = None
+    ndp_solicited: Optional[bool] = None
+    ra_router_lifetime: Optional[int] = None
+    ra_prefixes: Optional[Tuple[str, ...]] = None
+    ra_managed: Optional[bool] = None
+    ra_other: Optional[bool] = None
+    dhcpv6_message_type: Optional[str] = None
+    dhcpv6_server_id: Optional[str] = None
+    interface: Optional[str] = None
+
+    @property
+    def is_syn(self) -> bool:
+        """True if the SYN flag is set and ACK isn't: a connection attempt."""
+        return self.tcp_flags is not None and "S" in self.tcp_flags and "A" not in self.tcp_flags
+
+    @classmethod
+    def from_packet(cls, packet: Any) -> PacketView:
+        """The view of a PacketInfo (or anything with the same attributes).
+        Missing attributes get the defaults; raw_packet is never copied,
+        and a list in a sequence field becomes a tuple.
+
+        Built once per packet for every plugin to share, so it skips the
+        frozen __init__ (one checked setattr per field) and fills the
+        slots directly -- about 2.5x faster, see docs/plugin-design.md."""
+        try:
+            values = _GET_ALL(packet)
+        except AttributeError:
+            values = tuple(getattr(packet, name, default) for name, default in _VIEW_DEFAULTS)
+        view = object.__new__(cls)
+        for set_slot, value in zip(_SLOT_SETTERS, values, strict=True):
+            set_slot(view, value)
+        for index in _SEQUENCE_INDEXES:
+            if isinstance(values[index], list):
+                _SLOT_SETTERS[index](view, tuple(values[index]))
+        return view
+
+
+# (field name, default) for every PacketView field, in order
+_VIEW_DEFAULTS: Tuple[Tuple[str, Any], ...] = tuple(
+    (f.name, None if f.name == "timestamp" else f.default) for f in fields(PacketView)
+)
+# reads every field off a packet in one call
+_GET_ALL = attrgetter(*(name for name, _ in _VIEW_DEFAULTS))
+# the slot descriptors' setters, which a frozen dataclass's own __init__
+# goes through too (via object.__setattr__)
+_SLOT_SETTERS: Tuple[Any, ...] = tuple(getattr(PacketView, name).__set__ for name, _ in _VIEW_DEFAULTS)
+_SEQUENCE_INDEXES: Tuple[int, ...] = tuple(
+    index for index, (name, _) in enumerate(_VIEW_DEFAULTS) if name in ("ipv6_extension_headers", "ra_prefixes")
+)
