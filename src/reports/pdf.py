@@ -204,6 +204,16 @@ def _type_chart(counts: List[Tuple[str, int]]) -> Drawing:
     return drawing
 
 
+def _type_name(event_type: str) -> str:
+    """The type as the report shows it: built-in types as they are, a
+    loaded plugin's type with its declared label in front (cell text, never
+    parsed as markup)."""
+    from src.notifications import _plugin_type
+
+    plugin_type = _plugin_type(event_type)
+    return f"{plugin_type.label} ({event_type})" if plugin_type is not None else event_type
+
+
 def _types_section(data: ReportData) -> List[Flowable]:
     if data.is_empty:
         return []
@@ -214,7 +224,7 @@ def _types_section(data: ReportData) -> List[Flowable]:
         key=lambda item: -item[1],
     )
     rows: List[List[Any]] = [["Event type", "Events", "Share"]]
-    rows += [[event_type, count, f"{count / total:.1%}"] for event_type, count in counts]
+    rows += [[_type_name(event_type), count, f"{count / total:.1%}"] for event_type, count in counts]
     quiet = sum(1 for count in data.by_type.values() if not count)
     flowables: List[Flowable] = [
         _heading("Events by type"),

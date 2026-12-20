@@ -13,13 +13,14 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+import sys
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Dict, List, Optional, Tuple
 
 from src.database import BlockedIP, Database, Event, ThreatIntelResult
-from src.notifications import CRITICAL_EVENT_TYPES
+from src.notifications import CRITICAL_EVENT_TYPES, is_critical_type
 from src.web import EVENT_TYPES
 
 logger = logging.getLogger("netsentry.reports")
@@ -322,15 +323,25 @@ def blocks(database: Database, period: ReportPeriod) -> BlockSummary:
     return BlockSummary(current, during)
 
 
+def critical_types() -> List[str]:
+    """Every critical event type, sorted: CRITICAL_EVENT_TYPES plus the
+    types of loaded plugins configured with treat_as_critical."""
+    types = set(CRITICAL_EVENT_TYPES)
+    if "src.plugins.registry" in sys.modules:
+        from src.plugins import registry
+
+        types.update(entry.event_type for entry in registry.registered() if entry.critical)
+    return sorted(types)
+
+
 def notable_events(database: Database, period: ReportPeriod, limit: int) -> List[Event]:
     """The period's most notable events: critical ones (CRITICAL_EVENT_TYPES
-    in src/notifications.py, the same set that drives notifications) first,
-    newest first within each group, capped at `limit`."""
+    in src/notifications.py, the same set that drives notifications, plus
+    critical plugins' types) first, newest first within each group, capped
+    at `limit`."""
     if limit <= 0:
         return []
-    return database.get_notable_events(
-        _utc(period.start), _utc(period.end), sorted(CRITICAL_EVENT_TYPES), limit
-    )
+    return database.get_notable_events(_utc(period.start), _utc(period.end), critical_types(), limit)
 
 
 @dataclass
@@ -347,7 +358,7 @@ class Summary:
 
 
 def _critical(by_type: Dict[str, int]) -> int:
-    return sum(count for event_type, count in by_type.items() if event_type in CRITICAL_EVENT_TYPES)
+    return sum(count for event_type, count in by_type.items() if is_critical_type(event_type))
 
 
 def summary(database: Database, period: ReportPeriod, by_type: Optional[Dict[str, int]] = None) -> Summary:
