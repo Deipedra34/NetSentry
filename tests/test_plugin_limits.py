@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from src.plugins.limits import EventRateLimiter
+from src.plugins.limits import CooldownTable, EventRateLimiter
 from tests.plugin_helpers import FakeClock, make_host, packet, plugin_dir, write_plugin
 
 __all__ = ["plugin_dir"]
@@ -51,3 +51,55 @@ def test_each_plugin_has_its_own_rate_limit(plugin_dir: Path) -> None:
     host.load()
     events = host.process_packet(packet())
     assert sorted(e.event_type for e in events) == ["plugin_one_plugin_hit"] * 2 + ["plugin_two_plugin_hit"] * 2
+
+
+def test_the_cooldown_table_holds_back_repeats() -> None:
+    table = CooldownTable(60)
+    key = ("abc", "plugin_abc_hit", "203.0.113.5")
+    assert table.allow(key, 0.0) is True
+    assert table.allow(key, 59.0) is False
+    assert table.allow(key, 60.0) is True
+    assert table.allow(("abc", "plugin_abc_hit", "203.0.113.6"), 61.0) is True
+
+
+def test_a_zero_cooldown_allows_everything() -> None:
+    table = CooldownTable(0)
+    assert all(table.allow(("a", "b", "c"), 1.0) for _ in range(5))
+    assert len(table) == 0
+
+
+def test_the_cooldown_table_is_bounded() -> None:
+    table = CooldownTable(60, max_keys=3)
+    for i in range(5):
+        table.allow(("abc", "t", str(i)), float(i))
+    assert len(table) == 3
+    assert table.allow(("abc", "t", "0"), 5.0) is True  # its entry was evicted
+
+
+def test_the_engine_enforces_cooldowns_per_plugin_type_and_source(plugin_dir: Path) -> None:
+    clock = FakeClock()
+    write_plugin(plugin_dir, "abc", """
+        def process_packet(self, packet):
+            return [PluginEvent("hit", packet.src_ip, "again")]
+    """)
+    host = make_host(plugin_dir, [{"name": "abc"}], clock=clock, default_cooldown_seconds=60)
+    host.load()
+    assert len(host.process_packet(packet())) == 1
+    assert host.process_packet(packet()) == []
+    assert len(host.process_packet(packet(src_ip="203.0.113.6"))) == 1
+    assert host.record("abc").stats.events_suppressed == 1
+    clock.advance(60)
+    assert len(host.process_packet(packet())) == 1
+
+
+def test_ipv6_sources_share_a_cooldown_per_prefix(plugin_dir: Path) -> None:
+    write_plugin(plugin_dir, "abc", """
+        def process_packet(self, packet):
+            return [PluginEvent("hit", packet.src_ip, "again")]
+    """)
+    host = make_host(plugin_dir, [{"name": "abc"}], clock=FakeClock(), default_cooldown_seconds=60)
+    host.load()
+    assert len(host.process_packet(packet(src_ip="2606:4700:1:2::1", ip_version=6))) == 1
+    # another address in the same /64: still on cooldown
+    assert host.process_packet(packet(src_ip="2606:4700:1:2::99", ip_version=6)) == []
+    assert len(host.process_packet(packet(src_ip="2606:4700:1:3::1", ip_version=6))) == 1

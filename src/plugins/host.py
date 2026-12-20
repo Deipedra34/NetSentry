@@ -28,7 +28,7 @@ from src.database import Event
 from src.plugins import registry
 from src.plugins.api import AddressHelpers, BasePlugin, PacketView, PluginContext, PluginState
 from src.plugins.hashing import plugin_hash, read_sources, verify_pin
-from src.plugins.limits import EventRateLimiter
+from src.plugins.limits import CooldownTable, EventRateLimiter
 from src.plugins.loader import PluginLoadError, find_plugin_class, import_plugin, short_reason
 from src.plugins.naming import PluginRefused
 from src.plugins.paths import check_permissions, locate_plugin, resolve_directory
@@ -131,6 +131,7 @@ class PluginHost:
         clock: Callable[[], float] = time.monotonic,
         perf_counter: Callable[[], float] = time.perf_counter,
         cwd: Optional[Path] = None,
+        aggregate_prefix_length: int = addresses.DEFAULT_AGGREGATE_PREFIX_LENGTH,
     ) -> None:
         self.settings = settings
         self.records: List[PluginRecord] = [PluginRecord(entry=entry) for entry in entries]
@@ -142,6 +143,10 @@ class PluginHost:
         # the active records, rebuilt when a status changes: read on every packet
         self._active: List[PluginRecord] = []
         self._last_tick: Optional[float] = None
+        # public IPv6 sources share a cooldown per prefix, like the
+        # built-in detectors (ipv6.aggregate_prefix_length)
+        self._prefix_length = aggregate_prefix_length
+        self._cooldowns = CooldownTable(settings.default_cooldown_seconds)
 
     @property
     def active(self) -> List[PluginRecord]:
@@ -322,7 +327,12 @@ class PluginHost:
     def _accept(self, record: PluginRecord, checked: CheckedEvent, timestamp: float) -> Optional[Event]:
         """The Event for a valid plugin event, or None if the engine's limits
         hold it back."""
-        if record.rate_limiter is not None and not record.rate_limiter.allow(self._clock()):
+        now = self._clock()
+        source_key = addresses.aggregation_key(checked.source_ip, self._prefix_length)
+        if not self._cooldowns.allow((record.name, checked.spec.event_type, source_key), now):
+            record.stats.events_suppressed += 1
+            return None
+        if record.rate_limiter is not None and not record.rate_limiter.allow(now):
             record.stats.events_dropped += 1
             self._warn(
                 record,
