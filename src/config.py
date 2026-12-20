@@ -1084,6 +1084,80 @@ def parse_plugin_entries(entries: Any) -> Tuple[List[PluginEntryConfig], List[st
     return plugins, errors
 
 
+# plugins setting -> (smallest, largest) safe value; anything outside is
+# clamped to the nearest end, like the live_stream limits below
+PLUGINS_LIMITS: Dict[str, Tuple[int, int]] = {
+    "max_events_per_second": (1, 10_000),
+    "default_cooldown_seconds": (0, 86_400),
+}
+# the same for each plugins.load entry
+PLUGIN_ENTRY_LIMITS: Dict[str, Tuple[float, float]] = {
+    "max_avg_ms_per_packet": (0.01, 1000.0),
+    "max_errors": (1, 10_000),
+    "error_window_seconds": (1, 86_400),
+}
+
+
+def _clamp_plugin_entry(plugin: PluginEntryConfig) -> List[str]:
+    """Clamps one entry's circuit breaker settings in place, returning one
+    warning per value changed. A value that isn't a number at all (or not
+    a whole number for the counts) is reset to its default."""
+    warnings: List[str] = []
+    defaults = PluginEntryConfig(name=plugin.name)
+    for name, (low, high) in PLUGIN_ENTRY_LIMITS.items():
+        value = getattr(plugin, name)
+        whole = name != "max_avg_ms_per_packet"
+        allowed = (int,) if whole else (int, float)
+        if isinstance(value, bool) or not isinstance(value, allowed) or value != value:
+            default = getattr(defaults, name)
+            kind = "a whole number" if whole else "a number"
+            warnings.append(f"plugin {plugin.name!r}: {name} must be {kind}, not {value!r}; using {default}")
+            setattr(plugin, name, default)
+            continue
+        clamped = min(max(value, low), high)
+        if clamped != value:
+            warnings.append(f"plugin {plugin.name!r}: {name} must be from {low:g} to {high:g}, not {value}; "
+                            f"using {clamped:g}")
+            setattr(plugin, name, int(clamped) if whole else float(clamped))
+    return warnings
+
+
+def validate_plugins(settings: PluginsConfig) -> Tuple[List[PluginEntryConfig], List[str]]:
+    """Checks the plugins section: clamps unsafe values in place and
+    parses plugins.load. Returns (the valid entries, one warning or error
+    per problem); an invalid entry is skipped, everything else is fixed up
+    and kept. A bad enabled or require_hash value fails safe: plugins off,
+    hashes required."""
+    problems: List[str] = []
+    defaults = PluginsConfig()
+    if not isinstance(settings.enabled, bool):
+        problems.append(f"plugins.enabled must be true or false, not {settings.enabled!r}; using false")
+        settings.enabled = False
+    if not isinstance(settings.require_hash, bool):
+        problems.append(f"plugins.require_hash must be true or false, not {settings.require_hash!r}; using true")
+        settings.require_hash = True
+    if not isinstance(settings.directory, str) or not settings.directory.strip():
+        problems.append(f"plugins.directory must be a folder name, not {settings.directory!r}; "
+                        f"using {defaults.directory}")
+        settings.directory = defaults.directory
+    for name, (low, high) in PLUGINS_LIMITS.items():
+        value = getattr(settings, name)
+        if isinstance(value, bool) or not isinstance(value, int):
+            default = getattr(defaults, name)
+            problems.append(f"plugins.{name} must be a whole number, not {value!r}; using {default}")
+            setattr(settings, name, default)
+            continue
+        clamped = min(max(value, low), high)
+        if clamped != value:
+            problems.append(f"plugins.{name} must be from {low} to {high}, not {value}; using {clamped}")
+            setattr(settings, name, clamped)
+    entries, errors = parse_plugin_entries(settings.load)
+    problems.extend(errors)
+    for entry in entries:
+        problems.extend(_clamp_plugin_entry(entry))
+    return entries, problems
+
+
 def check_ipv6_config(config: Config) -> List[str]:
     """Resets ipv6 settings that can't be used to their defaults, returning
     one warning per setting reset (main.py logs them at startup). Only

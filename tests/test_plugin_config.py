@@ -7,7 +7,15 @@ from typing import Any
 
 import pytest
 
-from src.config import Config, PluginEntryConfig, PluginsConfig, load_config, parse_plugin_entries
+from src.config import (
+    PLUGIN_ENTRY_LIMITS,
+    Config,
+    PluginEntryConfig,
+    PluginsConfig,
+    load_config,
+    parse_plugin_entries,
+    validate_plugins,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -157,3 +165,86 @@ def test_load_must_be_a_list() -> None:
 def test_a_long_bogus_name_is_cut_in_the_message() -> None:
     _, errors = parse_plugin_entries([{"name": "x" * 500}])
     assert "x" * 41 not in errors[0]
+
+
+def test_the_defaults_pass_validation_unchanged() -> None:
+    settings = PluginsConfig()
+    assert validate_plugins(settings) == ([], [])
+    assert settings == PluginsConfig()
+
+
+@pytest.mark.parametrize(
+    "name, value, expected",
+    [
+        ("max_events_per_second", 0, 1),
+        ("max_events_per_second", -5, 1),
+        ("max_events_per_second", 10**9, 10_000),
+        ("max_events_per_second", "fast", 50),
+        ("max_events_per_second", True, 50),
+        ("default_cooldown_seconds", -1, 0),
+        ("default_cooldown_seconds", 10**9, 86_400),
+        ("default_cooldown_seconds", 1.5, 60),
+    ],
+)
+def test_unsafe_global_values_are_clamped(name: str, value: Any, expected: int) -> None:
+    settings = PluginsConfig()
+    setattr(settings, name, value)
+    _, problems = validate_plugins(settings)
+    assert getattr(settings, name) == expected
+    assert len(problems) == 1 and f"plugins.{name}" in problems[0]
+
+
+def test_a_bad_enabled_value_turns_plugins_off() -> None:
+    settings = PluginsConfig(enabled="yes")  # type: ignore[arg-type]
+    _, problems = validate_plugins(settings)
+    assert settings.enabled is False
+    assert "plugins.enabled" in problems[0]
+
+
+def test_a_bad_require_hash_value_fails_safe() -> None:
+    settings = PluginsConfig(require_hash="no")  # type: ignore[arg-type]
+    _, problems = validate_plugins(settings)
+    assert settings.require_hash is True
+    assert "plugins.require_hash" in problems[0]
+
+
+@pytest.mark.parametrize("directory", ["", "   ", None, 5])
+def test_a_bad_directory_falls_back_to_the_default(directory: Any) -> None:
+    settings = PluginsConfig(directory=directory)
+    _, problems = validate_plugins(settings)
+    assert settings.directory == "plugins/"
+    assert "plugins.directory" in problems[0]
+
+
+@pytest.mark.parametrize(
+    "name, value, expected",
+    [
+        ("max_avg_ms_per_packet", 0, 0.01),
+        ("max_avg_ms_per_packet", 10**6, 1000.0),
+        ("max_avg_ms_per_packet", "slow", 1.0),
+        ("max_avg_ms_per_packet", float("nan"), 1.0),
+        ("max_errors", 0, 1),
+        ("max_errors", 10**9, 10_000),
+        ("max_errors", 2.5, 10),
+        ("error_window_seconds", 0, 1),
+        ("error_window_seconds", 10**9, 86_400),
+        ("error_window_seconds", None, 300),
+    ],
+)
+def test_unsafe_entry_values_are_clamped(name: str, value: Any, expected: float) -> None:
+    settings = PluginsConfig(load=[{"name": "abc", name: value}])
+    entries, problems = validate_plugins(settings)
+    assert getattr(entries[0], name) == expected
+    assert len(problems) == 1 and name in problems[0] and "plugin 'abc'" in problems[0]
+
+
+def test_entry_limits_cover_the_circuit_breaker_settings() -> None:
+    assert set(PLUGIN_ENTRY_LIMITS) == {"max_avg_ms_per_packet", "max_errors", "error_window_seconds"}
+
+
+def test_validation_reports_invalid_entries_and_keeps_the_rest() -> None:
+    settings = PluginsConfig(load=[{"name": "../x"}, {"name": "good_one", "max_errors": 0}])
+    entries, problems = validate_plugins(settings)
+    assert [e.name for e in entries] == ["good_one"]
+    assert entries[0].max_errors == 1
+    assert len(problems) == 2
