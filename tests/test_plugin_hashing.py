@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from src.plugins import hashing
-from src.plugins.hashing import file_hash, package_hash, plugin_hash, read_sources
+from src.plugins.hashing import file_hash, package_hash, plugin_hash, read_sources, verify_pin
 from src.plugins.naming import PluginRefused
 from src.plugins.paths import locate_plugin
 
@@ -89,3 +89,44 @@ def test_plugin_hash_of_a_single_file(plugin_dir: Path) -> None:
     (plugin_dir / "abc.py").write_bytes(CODE)
     location = locate_plugin("abc", plugin_dir)
     assert plugin_hash(location, read_sources(location)) == hashlib.sha256(CODE).hexdigest()
+
+
+ACTUAL = hashlib.sha256(CODE).hexdigest()
+
+
+def test_a_matching_pin_passes() -> None:
+    assert verify_pin("plugins/abc.py", ACTUAL, ACTUAL, require_hash=True) is True
+    assert verify_pin("plugins/abc.py", ACTUAL.upper(), ACTUAL, require_hash=False) is True
+
+
+def test_a_mismatched_pin_is_refused_with_both_hashes() -> None:
+    wrong = "0" * 64
+    with pytest.raises(PluginRefused) as caught:
+        verify_pin("plugins/abc.py", wrong, ACTUAL, require_hash=False)
+    message = str(caught.value)
+    assert "does not match its sha256 pin" in message
+    assert f"expected {wrong}" in message and f"actual {ACTUAL}" in message
+
+
+def test_an_unpinned_plugin_is_allowed_unless_hashes_are_required() -> None:
+    assert verify_pin("plugins/abc.py", "", ACTUAL, require_hash=False) is False
+    with pytest.raises(PluginRefused, match="no sha256 pin and plugins.require_hash is on"):
+        verify_pin("plugins/abc.py", "", ACTUAL, require_hash=True)
+
+
+def test_pins_are_compared_in_constant_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    real = hashing.hmac.compare_digest
+
+    def spy(a: bytes, b: bytes) -> bool:
+        calls.append((a, b))
+        return real(a, b)
+
+    monkeypatch.setattr(hashing.hmac, "compare_digest", spy)
+    verify_pin("plugins/abc.py", ACTUAL, ACTUAL, require_hash=False)
+    assert calls == [(ACTUAL.encode(), ACTUAL.encode())]
+
+
+def test_a_non_ascii_pin_is_a_mismatch_not_a_crash() -> None:
+    with pytest.raises(PluginRefused, match="does not match"):
+        verify_pin("plugins/abc.py", "\u00e9" * 64, ACTUAL, require_hash=False)

@@ -15,6 +15,7 @@ The length makes the framing unambiguous.
 from __future__ import annotations
 
 import hashlib
+import hmac
 from typing import Dict
 
 from src.plugins.naming import PluginRefused
@@ -66,3 +67,20 @@ def plugin_hash(location: PluginLocation, sources: Dict[str, bytes]) -> str:
     if location.kind == "file":
         return file_hash(sources[location.relative(location.root)])
     return package_hash(sources)
+
+
+def verify_pin(display: str, expected: str, actual: str, require_hash: bool) -> bool:
+    """Checks a plugin's hash against its pin (expected, "" when unpinned),
+    comparing in constant time. Returns True if it is pinned and matches,
+    False if it is unpinned and that's allowed. Raises PluginRefused on a
+    mismatch (naming both hashes) or an unpinned plugin with require_hash."""
+    if not expected:
+        if require_hash:
+            raise PluginRefused(
+                f"{display} has no sha256 pin and plugins.require_hash is on "
+                f"(its hash is {actual}; see --plugins-hash)"
+            )
+        return False
+    if not hmac.compare_digest(expected.strip().lower().encode("ascii", "replace"), actual.encode("ascii")):
+        raise PluginRefused(f"{display} does not match its sha256 pin: expected {expected}, actual {actual}")
+    return True
