@@ -8,12 +8,12 @@ whatever events come out get saved to the db and logged. Nothing fancy.
 from __future__ import annotations
 
 import logging
-from typing import List
+from typing import TYPE_CHECKING, List, Optional
 
 from src.addresses import IPNetwork, in_networks, parse_networks
 from src.auto_block import AutoBlocker
 from src.config import Config
-from src.database import Database
+from src.database import Database, Event
 from src.detectors import (
     ArpSpoofDetector,
     BeaconingDetector,
@@ -37,6 +37,9 @@ from src.pcap_export import PcapExporter
 from src.reports.scheduler import ReportScheduler
 from src.siem.dispatcher import SiemForwarder
 from src.threat_intel import ThreatIntelLookup
+
+if TYPE_CHECKING:
+    from src.plugins.host import PluginHost
 
 logger = logging.getLogger("netsentry.engine")
 
@@ -286,6 +289,7 @@ class DetectionEngine:
         geoip: GeoIPLookup | None = None,
         report_scheduler: ReportScheduler | None = None,
         siem: SiemForwarder | None = None,
+        plugin_host: Optional[PluginHost] = None,
     ) -> None:
         # detectors should already be built/configured by build_detectors() before
         # they get here, this class doesn't do any of that itself
@@ -299,6 +303,9 @@ class DetectionEngine:
         self.geoip = geoip
         self.report_scheduler = report_scheduler
         self.siem = siem
+        # custom detector plugins (src/plugins/), run after the built-in
+        # detectors; None when plugins are disabled
+        self.plugin_host = plugin_host
         self._packet_count = 0
         self._event_count = 0
 
@@ -339,6 +346,16 @@ class DetectionEngine:
                 self.report_scheduler.maybe_run()
             except Exception:  # noqa: BLE001 - report failures must not affect capture
                 logger.warning("ReportScheduler raised an exception", exc_info=True)
+        if self.plugin_host is not None:
+            # on_tick piggybacks on packets like the checks above, whatever
+            # their source; at most about once a second
+            try:
+                tick_events = self.plugin_host.maybe_tick(packet.timestamp)
+            except Exception:  # noqa: BLE001 - plugins must not affect capture
+                logger.exception("PluginHost raised an exception running on_tick")
+                tick_events = []
+            for event in tick_events:
+                self._dispatch(event, None)
         if self._is_whitelisted(packet.src_ip):
             logger.debug("Skipping detection for whitelisted source IP %s", packet.src_ip)
             return
@@ -349,46 +366,60 @@ class DetectionEngine:
                 logger.exception("Detector '%s' raised an exception", detector.name)
                 continue
             for event in events:
-                self.database.log_event(event)
-                self._event_count += 1
-                # runs before the alert log line + notifications so both
-                # carry the enriched details
-                if self.geoip is not None:
-                    try:
-                        self.geoip.enrich(event)
-                    except Exception:  # noqa: BLE001 - GeoIP failures must not affect capture
-                        logger.exception("GeoIPLookup raised an exception")
-                intel = None
-                if self.threat_intel is not None:
-                    try:
-                        intel = self.threat_intel.enrich(event)
-                    except Exception:  # noqa: BLE001 - threat intel failures must not affect capture
-                        logger.exception("ThreatIntelLookup raised an exception")
-                logger.warning(
-                    "ALERT [%s] source=%s :: %s",
-                    event.event_type,
-                    event.source_ip,
-                    event.details,
-                )
-                if self.siem is not None:
-                    # only queues the event; delivery runs on the
-                    # forwarder's own threads, never in the capture path
-                    try:
-                        self.siem.forward(event, packet=packet, threat=intel)
-                    except Exception:  # noqa: BLE001 - SIEM failures must not affect capture
-                        logger.exception("SiemForwarder raised an exception")
-                if self.notifier is not None:
-                    try:
-                        self.notifier.notify(event)
-                    except Exception:  # noqa: BLE001 - notification failures must not affect capture
-                        logger.exception("NotificationDispatcher raised an exception")
-                if self.pcap_exporter is not None:
-                    try:
-                        self.pcap_exporter.export(event, packet)
-                    except Exception:  # noqa: BLE001 - pcap export failures must not affect capture
-                        logger.exception("PcapExporter raised an exception")
-                if self.auto_blocker is not None:
-                    try:
-                        self.auto_blocker.maybe_block(event)
-                    except Exception:  # noqa: BLE001 - auto-block failures must not affect capture
-                        logger.exception("AutoBlocker raised an exception")
+                self._dispatch(event, packet)
+        if self.plugin_host is not None:
+            try:
+                plugin_events = self.plugin_host.process_packet(packet)
+            except Exception:  # noqa: BLE001 - plugins must not affect capture
+                logger.exception("PluginHost raised an exception")
+                plugin_events = []
+            for event in plugin_events:
+                self._dispatch(event, packet)
+
+    def _dispatch(self, event: Event, packet: Optional[PacketInfo]) -> None:
+        """Stores one event and hands it to every consumer, each isolated
+        from the others. packet is the one that triggered it (None for a
+        plugin's on_tick event, which has no packet: no PCAP export)."""
+        self.database.log_event(event)
+        self._event_count += 1
+        # runs before the alert log line + notifications so both
+        # carry the enriched details
+        if self.geoip is not None:
+            try:
+                self.geoip.enrich(event)
+            except Exception:  # noqa: BLE001 - GeoIP failures must not affect capture
+                logger.exception("GeoIPLookup raised an exception")
+        intel = None
+        if self.threat_intel is not None:
+            try:
+                intel = self.threat_intel.enrich(event)
+            except Exception:  # noqa: BLE001 - threat intel failures must not affect capture
+                logger.exception("ThreatIntelLookup raised an exception")
+        logger.warning(
+            "ALERT [%s] source=%s :: %s",
+            event.event_type,
+            event.source_ip,
+            event.details,
+        )
+        if self.siem is not None:
+            # only queues the event; delivery runs on the
+            # forwarder's own threads, never in the capture path
+            try:
+                self.siem.forward(event, packet=packet, threat=intel)
+            except Exception:  # noqa: BLE001 - SIEM failures must not affect capture
+                logger.exception("SiemForwarder raised an exception")
+        if self.notifier is not None:
+            try:
+                self.notifier.notify(event)
+            except Exception:  # noqa: BLE001 - notification failures must not affect capture
+                logger.exception("NotificationDispatcher raised an exception")
+        if self.pcap_exporter is not None and packet is not None:
+            try:
+                self.pcap_exporter.export(event, packet)
+            except Exception:  # noqa: BLE001 - pcap export failures must not affect capture
+                logger.exception("PcapExporter raised an exception")
+        if self.auto_blocker is not None:
+            try:
+                self.auto_blocker.maybe_block(event)
+            except Exception:  # noqa: BLE001 - auto-block failures must not affect capture
+                logger.exception("AutoBlocker raised an exception")
