@@ -63,7 +63,14 @@ GeoLookup = Callable[[str], Mapping[str, Any]]
 
 def event_name(event_type: str) -> str:
     """A readable name for an event type: "PORT_SCAN" -> "Port scan",
-    "DNS_TUNNEL" -> "DNS tunnel"."""
+    "DNS_TUNNEL" -> "DNS tunnel". A loaded plugin's type is named by the
+    label it declared (already cleaned to one plain line)."""
+    if isinstance(event_type, str) and event_type.startswith("plugin_"):
+        from src.plugins import registry
+
+        plugin_type = registry.lookup(event_type)
+        if plugin_type is not None:
+            return clean_text(plugin_type.label) or "Event"
     words = [word for word in clean_text(event_type).replace("-", "_").split("_") if word]
     named = [
         _SPELLED.get(word.upper(), word.upper()) if word.upper() in _ACRONYMS else word.lower() for word in words
