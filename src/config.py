@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -763,6 +764,31 @@ class LiveStreamConfig:
 
 
 @dataclass
+class PluginEntryConfig:
+    """One plugin to load -- an entry of plugins.load, checked by
+    parse_plugin_entries() below. config is handed to the plugin (deep
+    copied) as its own settings; nothing else from this file ever is."""
+
+    # the plugin's file (<name>.py) or package (<name>/) in plugins.directory
+    name: str
+    # SHA-256 of the plugin's code, as --plugins-hash prints it; empty
+    # means unpinned (refused when plugins.require_hash is on)
+    sha256: str = ""
+    config: Dict[str, Any] = field(default_factory=dict)
+    # opt-ins, both off by default: critical events get notifications,
+    # PCAP export, threat intel and the SIEM severity handling of the
+    # built-in critical events; auto-block lets events reach auto_block
+    treat_as_critical: bool = False
+    allow_auto_block: bool = False
+    # circuit breaker: disabled for the run when slower than this on
+    # average (over 1000+ calls), or after more than max_errors exceptions
+    # within error_window_seconds
+    max_avg_ms_per_packet: float = 1.0
+    max_errors: int = 10
+    error_window_seconds: int = 300
+
+
+@dataclass
 class PluginsConfig:
     """Custom detector plugins -- see src/plugins/, docs/plugins.md and
     docs/plugin-design.md. Disabled by default: nothing is ever imported
@@ -987,6 +1013,75 @@ def parse_siem_destinations(entries: Any) -> Tuple[List[SiemDestinationConfig], 
         names.add(destination.name)
         destinations.append(destination)
     return destinations, errors
+
+
+# a plugin name: what its file, module, state folder and event types are
+# named after, so nothing else is ever allowed (see src/plugins/naming.py)
+PLUGIN_NAME_PATTERN = re.compile(r"[a-z][a-z0-9_]{2,31}")
+_PLUGIN_SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
+_PLUGIN_KEYS = {f.name for f in fields(PluginEntryConfig)}
+
+
+def _parse_plugin_entry(entry: Any) -> PluginEntryConfig:
+    """One plugins.load entry as a PluginEntryConfig. Raises ValueError
+    with a readable reason if anything about it is wrong."""
+    if not isinstance(entry, dict):
+        raise ValueError("must be a mapping of settings")
+    unknown = sorted(str(key) for key in entry if key not in _PLUGIN_KEYS)
+    if unknown:
+        raise ValueError(f"unknown setting(s) {unknown}")
+    name = entry.get("name")
+    if not isinstance(name, str) or not PLUGIN_NAME_PATTERN.fullmatch(name):
+        raise ValueError(
+            "name must be 3 to 32 lower-case letters, digits or underscores, starting with a letter"
+        )
+    settings = dict(entry)
+    if settings.get("sha256") is None:
+        settings["sha256"] = ""
+    if settings.get("config") is None:
+        settings["config"] = {}
+    plugin = PluginEntryConfig(**settings)
+    if not isinstance(plugin.sha256, str):
+        raise ValueError("sha256 must be a string")
+    plugin.sha256 = plugin.sha256.strip().lower()
+    if plugin.sha256 and not _PLUGIN_SHA256_PATTERN.fullmatch(plugin.sha256):
+        raise ValueError("sha256 must be 64 hexadecimal characters (see --plugins-hash)")
+    if not isinstance(plugin.config, dict):
+        raise ValueError("config must be a mapping of the plugin's own settings")
+    for key in ("treat_as_critical", "allow_auto_block"):
+        if not isinstance(getattr(plugin, key), bool):
+            raise ValueError(f"{key} must be true or false")
+    return plugin
+
+
+def parse_plugin_entries(entries: Any) -> Tuple[List[PluginEntryConfig], List[str]]:
+    """Checks plugins.load (the raw list from config.yaml) and returns (the
+    valid entries, one error message per invalid one). An invalid entry is
+    only skipped, never fatal -- the caller logs the errors at startup.
+    Names must be unique; a later duplicate is skipped."""
+    if entries is None:
+        return [], []
+    if not isinstance(entries, list):
+        return [], ["plugins.load must be a list of plugins"]
+
+    plugins: List[PluginEntryConfig] = []
+    errors: List[str] = []
+    names = set()
+    for index, entry in enumerate(entries, start=1):
+        label = f"plugin #{index}"
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str) and entry["name"]:
+            label = f"plugin {entry['name'][:40]!r}"
+        try:
+            plugin = _parse_plugin_entry(entry)
+        except (TypeError, ValueError) as exc:
+            errors.append(f"{label} in plugins.load is invalid and skipped: {exc}")
+            continue
+        if plugin.name in names:
+            errors.append(f"{label} in plugins.load is invalid and skipped: the name is already used")
+            continue
+        names.add(plugin.name)
+        plugins.append(plugin)
+    return plugins, errors
 
 
 def check_ipv6_config(config: Config) -> List[str]:
