@@ -15,6 +15,7 @@ import importlib.util
 import logging
 import sys
 import unicodedata
+from importlib.machinery import ModuleSpec
 from types import ModuleType
 from typing import Dict, Optional
 
@@ -49,7 +50,7 @@ class _VerifiedLoader(importlib.abc.Loader):
         self._data = data
         self._filename = filename
 
-    def create_module(self, spec: importlib.machinery.ModuleSpec) -> Optional[ModuleType]:
+    def create_module(self, spec: ModuleSpec) -> Optional[ModuleType]:
         return None  # the default module object
 
     def exec_module(self, module: ModuleType) -> None:
@@ -75,6 +76,45 @@ def _import_file(name: str, location: PluginLocation, sources: Dict[str, bytes])
     return module
 
 
+class _VerifiedFinder(importlib.abc.MetaPathFinder):
+    """Finds a package plugin's submodules in its verified bytes, and only
+    those. On sys.meta_path only while the package is being imported, so
+    every submodule must be imported then (docs/plugins.md)."""
+
+    def __init__(self, name: str, location: PluginLocation, sources: Dict[str, bytes]) -> None:
+        self._name = name
+        self._location = location
+        self._sources = sources
+
+    def find_spec(self, fullname: str, path: object = None, target: object = None) -> Optional[ModuleSpec]:
+        if not fullname.startswith(self._name + "."):
+            return None
+        relative = fullname[len(self._name) + 1:].replace(".", "/")
+        for candidate, is_package in ((relative + ".py", False), (relative + "/__init__.py", True)):
+            data = self._sources.get(candidate)
+            if data is not None:
+                loader = _VerifiedLoader(data, self._location.display + candidate)
+                return importlib.util.spec_from_loader(fullname, loader, is_package=is_package)
+        return None
+
+
+def _import_package(name: str, location: PluginLocation, sources: Dict[str, bytes]) -> ModuleType:
+    finder = _VerifiedFinder(name, location, sources)
+    loader = _VerifiedLoader(sources["__init__.py"], location.display + "__init__.py")
+    spec = importlib.util.spec_from_loader(name, loader, origin=location.display, is_package=True)
+    assert spec is not None  # nosec B101 - spec_from_loader only returns None without a loader
+    module = importlib.util.module_from_spec(spec)
+    # no folders to search: submodules come from the finder alone
+    module.__path__ = []
+    sys.modules[name] = module
+    sys.meta_path.insert(0, finder)
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.meta_path.remove(finder)
+    return module
+
+
 def import_plugin(location: PluginLocation, sources: Dict[str, bytes]) -> ModuleType:
     """Imports the plugin at location from sources (its verified bytes) as
     netsentry_plugin_<name> and returns the module. Raises PluginLoadError
@@ -84,6 +124,8 @@ def import_plugin(location: PluginLocation, sources: Dict[str, bytes]) -> Module
     if name in sys.modules:
         raise PluginLoadError(f"a module named {name} is already loaded")
     try:
+        if location.kind == "package":
+            return _import_package(name, location, sources)
         return _import_file(name, location, sources)
     except KeyboardInterrupt:
         _remove_modules(name)

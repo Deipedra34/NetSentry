@@ -107,3 +107,61 @@ def test_short_reasons_are_one_clean_line() -> None:
     assert short_reason(ValueError("a\nb\x1b[31m")) == "ValueError: a b [31m"
     assert short_reason(RuntimeError()) == "RuntimeError"
     assert len(short_reason(ValueError("x" * 1000))) == 200
+
+
+def _package(plugin_dir: Path, files: dict) -> None:
+    for relative, text in files.items():
+        path = plugin_dir / "abc" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+
+def test_a_package_plugin_imports_its_submodules(plugin_dir: Path) -> None:
+    _package(plugin_dir, {
+        "__init__.py": "from .rules import LIMIT\nfrom .sub import deep\nVALUE = LIMIT + deep.EXTRA\n",
+        "rules.py": "LIMIT = 40\n",
+        "sub/__init__.py": "",
+        "sub/deep.py": "EXTRA = 2\n",
+    })
+    module = _load(plugin_dir)
+    assert module.VALUE == 42
+    assert sys.modules["netsentry_plugin_abc.rules"].LIMIT == 40
+    assert "netsentry_plugin_abc.sub.deep" in sys.modules
+
+
+def test_package_submodules_also_come_from_the_verified_bytes(plugin_dir: Path) -> None:
+    _package(plugin_dir, {"__init__.py": "from .rules import VALUE\n", "rules.py": "VALUE = 'verified'\n"})
+    location = locate_plugin("abc", plugin_dir)
+    sources = read_sources(location)
+    (plugin_dir / "abc" / "rules.py").write_text("VALUE = 'swapped'\n")
+    (plugin_dir / "abc" / "added.py").write_text("X = 1\n")
+    module = import_plugin(location, sources)
+    assert module.VALUE == "verified"
+
+
+def test_a_package_cannot_import_files_that_were_not_verified(plugin_dir: Path) -> None:
+    _package(plugin_dir, {"__init__.py": "from . import added\n"})
+    location = locate_plugin("abc", plugin_dir)
+    sources = read_sources(location)
+    (plugin_dir / "abc" / "added.py").write_text("X = 1\n")
+    with pytest.raises(PluginLoadError, match="ImportError"):
+        import_plugin(location, sources)
+
+
+def test_a_failing_package_leaves_no_module_and_no_finder(plugin_dir: Path) -> None:
+    _package(plugin_dir, {"__init__.py": "from . import rules\nraise SystemExit(1)\n", "rules.py": ""})
+    finders = list(sys.meta_path)
+    with pytest.raises(PluginLoadError, match="SystemExit"):
+        _load(plugin_dir)
+    assert not [k for k in sys.modules if k.startswith("netsentry_plugin_abc")]
+    assert sys.meta_path == finders
+
+
+def test_the_finder_is_gone_after_a_successful_import(plugin_dir: Path) -> None:
+    _package(plugin_dir, {"__init__.py": "", "late.py": "X = 1\n"})
+    finders = list(sys.meta_path)
+    module = _load(plugin_dir)
+    assert sys.meta_path == finders
+    assert module.__path__ == []
+    with pytest.raises(ImportError):
+        __import__("netsentry_plugin_abc.late")
