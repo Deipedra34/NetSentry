@@ -124,3 +124,66 @@ def test_main_runs_plugins_hash(plugin_dir: Path) -> None:
             patch("main.NetworkSniffer") as sniffer:
         assert main.main(["--plugins-hash", "abc"]) == 0
     sniffer.assert_not_called()
+
+
+GOOD = """
+def process_packet(self, packet):
+    if packet.dst_port == 23:
+        return [PluginEvent("hit", packet.src_ip, "telnet")]
+    return None
+def selftest(self):
+    assert self.ctx.state is None  # no state store during checks
+"""
+
+
+def test_check_plugins_passes_good_plugins(plugin_dir: Path) -> None:
+    write_plugin(plugin_dir, "abc", GOOD)
+    code, text = _run(cli.check_plugins, _config(plugin_dir, [{"name": "abc"}]))
+    assert code == 0, text
+    assert "[PASS] abc 1.0 (sha256" in text and "NOT pinned" in text and "1 synthetic event(s)" in text
+
+
+def test_check_plugins_fails_broken_plugins(plugin_dir: Path) -> None:
+    write_plugin(plugin_dir, "good_one", GOOD)
+    write_plugin(plugin_dir, "selftest_bad", """
+        def process_packet(self, packet):
+            return None
+        def selftest(self):
+            raise AssertionError("expected 3 rules")
+    """)
+    write_plugin(plugin_dir, "crashy_one", """
+        def process_packet(self, packet):
+            return [PluginEvent("hit", "not an ip", "x")]
+    """)
+    write_plugin(plugin_dir, "syntax_bad", source="def broken(:\n")
+    load = [{"name": n} for n in ("good_one", "selftest_bad", "crashy_one", "syntax_bad", "missing_one")]
+    code, text = _run(cli.check_plugins, _config(plugin_dir, load))
+    assert code == 1
+    assert "[PASS] good_one" in text
+    assert "[FAIL] selftest_bad: selftest failed: AssertionError: expected 3 rules" in text
+    assert "[FAIL] crashy_one: " in text and "error(s) on synthetic packets" in text
+    assert "[FAIL] syntax_bad: failed: import failed: SyntaxError" in text
+    assert "[FAIL] missing_one: refused: neither" in text
+
+
+def test_check_plugins_with_nothing_listed(plugin_dir: Path) -> None:
+    code, text = _run(cli.check_plugins, _config(plugin_dir, [], enabled=False))
+    assert code == 0
+    assert "plugins.enabled is false" in text and "No plugins are listed" in text
+
+
+def test_check_plugins_fails_on_invalid_entries(plugin_dir: Path) -> None:
+    code, text = _run(cli.check_plugins, _config(plugin_dir, [{"name": "../x"}]))
+    assert code == 1 and "is invalid and skipped" in text
+
+
+def test_synthetic_packets_carry_no_scapy_object() -> None:
+    assert all(packet.raw_packet is None for packet in cli.synthetic_packets())
+
+
+def test_main_runs_check_plugins(plugin_dir: Path) -> None:
+    write_plugin(plugin_dir, "abc", GOOD)
+    with patch("main.load_config", return_value=_config(plugin_dir, [{"name": "abc"}])), \
+            patch("main.setup_logging"), patch("main.NetworkSniffer") as sniffer:
+        assert main.main(["--check-plugins"]) == 0
+    sniffer.assert_not_called()

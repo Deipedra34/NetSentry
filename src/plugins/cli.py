@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import IO, List, Optional
 
 from src.config import Config, validate_plugins
+from src.packet_info import PacketInfo
 from src.plugins.hashing import plugin_hash, read_sources, verify_pin
 from src.plugins.naming import PluginRefused
 from src.plugins.paths import check_permissions, locate_plugin, resolve_directory
@@ -93,3 +94,78 @@ def plugins_hash(config: Config, name: str, out: Optional[IO[str]] = None) -> in
     print("plugins:\n  load:", file=out)
     print(f"    - name: {name}\n      sha256: \"{digest}\"", file=out)
     return 0
+
+
+def synthetic_packets() -> List[PacketInfo]:
+    """A few made-up packets of different kinds, for --check-plugins: no
+    real traffic is involved."""
+    base = 1_700_000_000.0
+    return [
+        PacketInfo(timestamp=base, src_ip="198.51.100.20", dst_ip="192.0.2.10", protocol="TCP",
+                   src_port=51000, dst_port=23, tcp_flags="S", length=60, ip_length=40, ip_version=4),
+        PacketInfo(timestamp=base + 0.1, src_ip="192.0.2.10", dst_ip="198.51.100.53", protocol="UDP",
+                   src_port=53000, dst_port=53, length=80, ip_version=4, dns_qname="example.com", dns_qtype="A"),
+        PacketInfo(timestamp=base + 0.2, src_ip="198.51.100.21", dst_ip="192.0.2.10", protocol="ICMP",
+                   icmp_type=8, icmp_code=0, length=98, ip_version=4),
+        PacketInfo(timestamp=base + 0.3, src_ip="2001:db8::20", dst_ip="2001:db8::10", protocol="TCP",
+                   src_port=51001, dst_port=443, tcp_flags="S", length=80, ip_version=6, hop_limit=64),
+        PacketInfo(timestamp=base + 0.4, src_mac="02:00:00:00:00:01", is_arp=True, arp_op=1,
+                   src_ip="192.0.2.30", dst_ip="192.0.2.1", length=42),
+    ]
+
+
+def check_plugins(config: Config, out: Optional[IO[str]] = None) -> int:
+    """--check-plugins: loads every plugin in plugins.load exactly as a
+    capture would (all checks, pins, import, info, event types, setup),
+    runs selftest(), feeds synthetic packets through process_packet and
+    on_tick, and prints PASS or FAIL per plugin with the reasons. 1 if any
+    plugin fails (or a plugins.load entry is invalid), 0 otherwise."""
+    from src.plugins import registry
+    from src.plugins.host import ACTIVE, PluginHost
+    from src.plugins.loader import short_reason
+
+    out = out or sys.stdout
+    settings = config.plugins
+    entries, problems = validate_plugins(settings)
+    for problem in problems:
+        print(f"config: {problem}", file=out)
+    invalid = any("is invalid and skipped" in problem or problem.startswith("plugins.load") for problem in problems)
+    if not settings.enabled:
+        print("Note: plugins.enabled is false, so these plugins are not loaded during capture.", file=out)
+    if not entries:
+        print("No plugins are listed in plugins.load.", file=out)
+        return 1 if invalid else 0
+    registry.clear()
+    host = PluginHost(settings, entries, state_root=None)
+    host.load()
+    failed = invalid
+    for record in host.records:
+        reasons: List[str] = []
+        if record.status != ACTIVE:
+            reasons.append(f"{record.status}: {record.reason}")
+        else:
+            plugin = record.plugin
+            try:
+                if plugin is not None:
+                    plugin.selftest()
+            except Exception as exc:  # noqa: BLE001 - report any selftest failure
+                reasons.append(f"selftest failed: {short_reason(exc)}")
+            errors = record.stats.errors
+            for packet in synthetic_packets():
+                host.process_packet(packet)
+            host.maybe_tick(synthetic_packets()[-1].timestamp)
+            if record.stats.errors > errors:
+                count = record.stats.errors - errors
+                reasons.append(f"{count} error(s) on synthetic packets (details in the log)")
+            if record.status != ACTIVE:
+                reasons.append(f"disabled: {record.reason}")
+        if reasons:
+            failed = True
+            print(f"[FAIL] {record.name}: " + "; ".join(reasons), file=out)
+        else:
+            pin = "pinned" if record.pinned else "NOT pinned"
+            print(f"[PASS] {record.name} {record.version} (sha256 {record.sha256[:12]}, {pin}, "
+                  f"{len(record.specs)} event type(s), {record.stats.events_emitted} synthetic event(s))", file=out)
+    host.teardown()
+    registry.clear()
+    return 1 if failed else 0
