@@ -71,7 +71,8 @@ def _remove_modules(name: str) -> None:
 def _import_file(name: str, location: PluginLocation, sources: Dict[str, bytes]) -> ModuleType:
     loader = _VerifiedLoader(sources[location.relative(location.root)], location.display)
     spec = importlib.util.spec_from_loader(name, loader, origin=location.display)
-    assert spec is not None  # nosec B101 - spec_from_loader only returns None without a loader
+    if spec is None:  # spec_from_loader only returns None without a loader
+        raise PluginLoadError("could not create the module")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     loader.exec_module(module)
@@ -104,7 +105,8 @@ def _import_package(name: str, location: PluginLocation, sources: Dict[str, byte
     finder = _VerifiedFinder(name, location, sources)
     loader = _VerifiedLoader(sources["__init__.py"], location.display + "__init__.py")
     spec = importlib.util.spec_from_loader(name, loader, origin=location.display, is_package=True)
-    assert spec is not None  # nosec B101 - spec_from_loader only returns None without a loader
+    if spec is None:  # spec_from_loader only returns None without a loader
+        raise PluginLoadError("could not create the module")
     module = importlib.util.module_from_spec(spec)
     # no folders to search: submodules come from the finder alone
     module.__path__ = []

@@ -291,7 +291,8 @@ class PluginHost:
         """One call into a plugin, timed and isolated: whatever it raises is
         counted, never passed on (only KeyboardInterrupt is)."""
         plugin = record.plugin
-        assert plugin is not None  # nosec B101 - only active records get here
+        if plugin is None:  # only active records, which all have one, get here
+            return []
         returned: List[Any] = []
         start = self._perf_counter()
         try:
@@ -307,8 +308,7 @@ class PluginHost:
             if hook == "process_packet":
                 elapsed = self._perf_counter() - start
                 record.stats.record_call(elapsed)
-                assert record.budget is not None  # nosec B101 - set with the plugin
-                reason = record.budget.record(elapsed)
+                reason = record.budget.record(elapsed) if record.budget is not None else None
                 if reason:
                     self.disable(record.name, reason)
         if len(returned) > MAX_EVENTS_PER_CALL:

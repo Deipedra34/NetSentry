@@ -395,6 +395,31 @@
     </thead>
     <tbody id="siem-body"></tbody>
   </table>
+
+  {% if plugins_panel.enabled %}
+  <div class="charts-header" style="margin: 2rem 0 0.75rem;" id="plugins-panel">
+    <h2>Plugins</h2>
+    <span class="siem-summary" id="plugins-summary">&hellip;</span>
+  </div>
+  <p class="siem-summary">Plugins are trusted code running with NetSentry's privileges, loaded only from
+    <code>plugins.load</code> in config.yaml. They can't be loaded or changed here; disabling one lasts until the next restart.</p>
+  <table id="plugins-table" hidden>
+    <thead>
+      <tr>
+        <th style="width: 12rem;">Plugin</th>
+        <th style="width: 7rem;">Status</th>
+        <th style="width: 8rem;">Hash</th>
+        <th style="width: 6rem;">Events</th>
+        <th style="width: 6rem;">Dropped</th>
+        <th style="width: 6rem;">Errors</th>
+        <th style="width: 7rem;">ms/packet</th>
+        <th>Reason</th>
+        {% if plugins_panel.can_disable %}<th style="width: 6rem;"></th>{% endif %}
+      </tr>
+    </thead>
+    <tbody id="plugins-body"></tbody>
+  </table>
+  {% endif %}
 </main>
 <footer>
   NetSentry auto-refreshes every <code>{{ refresh_interval }}</code>s &middot; API: <code>/api/events</code>, <code>/api/stats</code>, <code>/api/stats/timeline</code>, <code>/api/stats/distribution</code>, <code>/api/blocked_ips</code>, <code>/api/siem/status</code>
@@ -701,11 +726,100 @@ async function refreshSiem() {
   }
 }
 
+// The Plugins panel: status only, built with textContent (plugin names,
+// descriptions and reasons are plugin-supplied text). Admins get one
+// action, disabling a running plugin until the next restart.
+const PLUGINS = {{ plugins_panel|tojson }};
+
+function pluginCell(text, className) {
+  const td = document.createElement("td");
+  if (className) td.className = className;
+  td.textContent = text;
+  return td;
+}
+
+async function disablePlugin(name) {
+  if (!window.confirm(`Disable plugin ${name} until NetSentry restarts?`)) return;
+  try {
+    const res = await fetch(`/api/plugins/${encodeURIComponent(name)}/disable`, {
+      method: "POST",
+      headers: { "X-CSRF-Token": PLUGINS.csrf },
+    });
+    checkSignedIn(res);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (err) {
+    if (err.message === "signed out") return;
+    console.error("NetSentry plugin disable failed:", err);
+  }
+  refreshPlugins();
+}
+
+async function refreshPlugins() {
+  if (!PLUGINS.enabled) return;
+  try {
+    const res = await fetch("/api/plugins");
+    checkSignedIn(res);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const status = await res.json();
+    const plugins = status.plugins || [];
+    const active = plugins.filter(p => p.status === "active").length;
+    document.getElementById("plugins-summary").textContent = status.enabled
+      ? `${active} of ${plugins.length} plugin(s) active`
+      : "not running (only while capturing)";
+    document.getElementById("plugins-table").hidden = !plugins.length;
+    const body = document.getElementById("plugins-body");
+    body.replaceChildren(...plugins.map(p => {
+      const tr = document.createElement("tr");
+      const name = pluginCell(`${p.name ?? ""} ${p.version ?? ""}`);
+      if (p.description) {
+        name.appendChild(document.createElement("br"));
+        const span = document.createElement("span");
+        span.className = "muted";
+        span.textContent = String(p.description);
+        name.appendChild(span);
+      }
+      tr.appendChild(name);
+      const state = ["active", "disabled", "failed", "refused"].includes(p.status) ? p.status : "stopped";
+      const stateCell = pluginCell("");
+      const badge = document.createElement("span");
+      badge.className = "siem-state " + (state === "active" ? "connected" : state === "disabled" ? "retrying" : "stopped");
+      badge.textContent = state;
+      stateCell.appendChild(badge);
+      tr.appendChild(stateCell);
+      tr.appendChild(pluginCell(`${p.sha256 ?? ""}${p.pinned ? " (pinned)" : " (not pinned)"}`));
+      tr.appendChild(pluginCell(String(p.events_emitted ?? 0)));
+      tr.appendChild(pluginCell(String(p.events_dropped ?? 0)));
+      tr.appendChild(pluginCell(String(p.errors ?? 0)));
+      tr.appendChild(pluginCell(String(p.avg_ms_per_packet ?? 0)));
+      tr.appendChild(pluginCell(String(p.reason ?? "")));
+      if (PLUGINS.can_disable) {
+        const actions = pluginCell("");
+        if (state === "active") {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "nav-button";
+          button.textContent = "Disable";
+          const pluginName = String(p.name ?? "");
+          button.addEventListener("click", () => disablePlugin(pluginName));
+          actions.appendChild(button);
+        }
+        tr.appendChild(actions);
+      }
+      return tr;
+    }));
+  } catch (err) {
+    if (err.message === "signed out") return;
+    document.getElementById("plugins-summary").textContent = "status unavailable";
+    console.error("NetSentry plugin status refresh failed:", err);
+  }
+}
+
 function refreshDashboard() {
   refreshEvents();
   refreshBlockedIps();
   refreshCharts();
   refreshSiem();
+  refreshPlugins();
 }
 
 // While the live stream is healthy it brings new events itself, so the
@@ -722,6 +836,7 @@ function periodicRefresh() {
   if (liveStreamHealthy || liveStreamIdle) {
     refreshBlockedIps();
     refreshSiem();
+    refreshPlugins();
   } else {
     refreshDashboard();
   }

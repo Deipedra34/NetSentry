@@ -943,7 +943,21 @@ def create_app(  # nosec B107
             severity_colors={level: style.color for level, style in SEVERITY_STYLES.items()},
             plugin_types=_plugin_types(),
             plugin_palette=_plugin_palette(),
+            plugins_panel=_plugins_panel(),
         )
+
+    def _plugins_panel() -> Dict[str, Any]:
+        """The Plugins panel's settings: shown only with plugins running in
+        this process; the disable button only for those allowed to use it."""
+        if plugin_host is None:
+            return {"enabled": False, "can_disable": False, "csrf": None}
+        user = g.get("current_user")
+        if auth_enabled:
+            can_disable = user is not None and user.role == ROLE_ADMIN
+        else:
+            can_disable = _is_local_request(bind_host)
+        token = (csrf_token() if auth_enabled else local_csrf_token) if can_disable else None
+        return {"enabled": True, "can_disable": can_disable, "csrf": token}
 
     @app.route("/api/events")
     @login_required
