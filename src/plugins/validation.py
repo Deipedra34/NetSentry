@@ -25,6 +25,8 @@ MAX_AUTHOR_LENGTH = 100
 MAX_EVENT_TYPES = 32
 MAX_LABEL_LENGTH = 64
 MAX_TYPE_LENGTH = 64
+# longest event details, after cleaning
+MAX_DETAILS_LENGTH = 500
 EVENT_TYPE_PREFIX = "plugin_"
 _SHORT_TYPE_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
 _EVENT_TYPE_KEYS = {"label", "default_severity", "description"}
@@ -195,11 +197,14 @@ def check_event(event: Any, specs: Dict[str, EventTypeSpec]) -> CheckedEvent:
         raise InvalidEvent("destination_port must be a whole number from 0 to 65535")
     if not isinstance(event.details, str):
         raise InvalidEvent(f"details must be a string, not {type(event.details).__name__}")
+    severity = event.severity.lower() if isinstance(event.severity, str) else None
     return CheckedEvent(
         spec=spec,
         source_ip=source,
-        details=event.details,
+        # one plain line: no control characters, line breaks or bidi tricks
+        details=clean_text(event.details, MAX_DETAILS_LENGTH),
         destination_ip=destination,
         destination_port=port,
-        severity=spec.default_severity,
+        # a hint off the scale falls back to the declared default
+        severity=severity if severity in SEVERITIES else spec.default_severity,
     )

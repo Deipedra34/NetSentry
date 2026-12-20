@@ -77,3 +77,34 @@ def test_details_must_be_a_string(details: object) -> None:
 def test_anything_but_a_plugin_event_is_rejected(value: object) -> None:
     with pytest.raises(InvalidEvent, match="not a PluginEvent"):
         check_event(value, SPECS)
+
+
+def _details(text: str) -> str:
+    return check_event(PluginEvent("hit", "192.0.2.1", text), SPECS).details
+
+
+def test_details_lose_control_characters_and_line_breaks() -> None:
+    assert _details("line one\nline two\r\nthree\tfour") == "line one line two three four"
+    assert _details("a\x00b\x1b[31mred\x7f") == "a b [31mred"
+    assert _details("x\u2028y\u2029z\u202eevil\u200b") == "x y z evil"
+
+
+def test_sse_and_syslog_lookalikes_become_one_harmless_line() -> None:
+    text = "ok\n\nevent: auth\ndata: {\"forged\": true}\n\n<13>1 fake syslog"
+    assert "\n" not in _details(text)
+    assert _details(text).startswith("ok event: auth data:")
+
+
+def test_details_are_capped_at_500_characters() -> None:
+    assert len(_details("x" * 5000)) == 500
+
+
+def test_markup_is_kept_as_text_for_the_consumers_to_escape() -> None:
+    assert _details("<script>alert(1)</script>") == "<script>alert(1)</script>"
+
+
+@pytest.mark.parametrize("hint, expected", [("high", "high"), ("CRITICAL", "critical"), ("low", "low"),
+                                            ("urgent", "medium"), (None, "medium"), (5, "medium")])
+def test_severity_hints_are_capped_to_the_scale(hint: object, expected: str) -> None:
+    checked = check_event(PluginEvent("hit", "192.0.2.1", "x", severity=hint), SPECS)  # type: ignore[arg-type]
+    assert checked.severity == expected
