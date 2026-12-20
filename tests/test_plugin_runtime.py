@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from src.plugins.runtime import BUDGET_WINDOW_CALLS, PluginStats, TimeBudget
+from src.plugins.runtime import BUDGET_WINDOW_CALLS, CircuitBreaker, PluginStats, TimeBudget
 
 
 def test_new_stats_are_zero() -> None:
@@ -51,3 +51,30 @@ def test_windows_start_over() -> None:
         budget.record(0.0001)
     results = [budget.record(0.005) for _ in range(10)]
     assert results[-1] is not None and results[:-1] == [None] * 9
+
+
+def test_errors_up_to_the_limit_are_tolerated() -> None:
+    breaker = CircuitBreaker(max_errors=3, window_seconds=60)
+    assert [breaker.record(t) for t in (0, 1, 2)] == [None, None, None]
+
+
+def test_one_error_too_many_within_the_window_trips_it() -> None:
+    breaker = CircuitBreaker(max_errors=3, window_seconds=60)
+    for t in (0, 1, 2):
+        breaker.record(t)
+    reason = breaker.record(3)
+    assert reason == "circuit breaker: more than 3 errors within 60 seconds"
+
+
+def test_errors_spread_over_time_never_trip_it() -> None:
+    breaker = CircuitBreaker(max_errors=2, window_seconds=10)
+    assert all(breaker.record(t * 6.0) is None for t in range(100))
+
+
+def test_old_errors_leave_the_window() -> None:
+    breaker = CircuitBreaker(max_errors=2, window_seconds=10)
+    breaker.record(0)
+    breaker.record(1)
+    assert breaker.record(12) is None  # the first two are older than 10 s
+    assert breaker.record(13) is None
+    assert breaker.record(14) is not None

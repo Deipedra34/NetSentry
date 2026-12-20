@@ -7,7 +7,8 @@ it raised) and every event it emitted or dropped. The numbers feed
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from collections import deque
+from typing import Any, Deque, Dict, Optional
 
 
 class PluginStats:
@@ -77,5 +78,30 @@ class TimeBudget:
             return (
                 f"too slow: {average:.3f} ms per packet on average over {calls} calls "
                 f"(max_avg_ms_per_packet is {self.max_avg_ms:g})"
+            )
+        return None
+
+
+class CircuitBreaker:
+    """Disables a plugin that keeps failing: more than max_errors
+    exceptions (or invalid events) within window_seconds trips it, for the
+    rest of the run. Times come from a monotonic clock. Memory is bounded:
+    only the latest max_errors + 1 error times are kept."""
+
+    def __init__(self, max_errors: int, window_seconds: float) -> None:
+        self.max_errors = max_errors
+        self.window_seconds = window_seconds
+        self._times: Deque[float] = deque(maxlen=max_errors + 1)
+
+    def record(self, now: float) -> Optional[str]:
+        """Adds one error at time now; returns the reason the plugin must be
+        disabled if this error trips the breaker, else None."""
+        self._times.append(now)
+        while self._times and now - self._times[0] > self.window_seconds:
+            self._times.popleft()
+        if len(self._times) > self.max_errors:
+            return (
+                f"circuit breaker: more than {self.max_errors} errors within "
+                f"{self.window_seconds:g} seconds"
             )
         return None
