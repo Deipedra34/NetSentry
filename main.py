@@ -146,6 +146,17 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
             "config.yaml, print the result for each, and exit (no packet capture)."
         ),
     )
+    plugins_group = parser.add_argument_group(
+        "plugins",
+        "Custom detector plugins (plugins in config.yaml, docs/plugins.md). These exit without "
+        "starting packet capture.",
+    )
+    plugins_group.add_argument(
+        "--list-plugins",
+        action="store_true",
+        help="List the configured plugins and their checks, and the files in the plugin directory "
+        "that aren't enabled (never imported).",
+    )
     report_group = parser.add_argument_group(
         "reports", "Write a PDF summary report from the database and exit (no packet capture)."
     )
@@ -649,6 +660,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.siem_test:
         return run_siem_test(config)
+
+    if args.list_plugins:
+        from src.plugins import cli as plugin_cli
+
+        return plugin_cli.list_plugins(config)
 
     if args.notify_test:
         return run_notify_test(config)
