@@ -236,7 +236,7 @@ class AutoBlocker:
         raises -- subprocess/db failures are logged as warnings."""
         if not self.config.auto_block.enabled:
             return
-        if not self._meets_min_severity(event.event_type):
+        if not self._meets_min_severity(event.event_type, event.severity):
             return
         if self._is_whitelisted(event.source_ip):
             logger.debug("Not auto-blocking whitelisted source IP %s", event.source_ip)
@@ -266,8 +266,21 @@ class AutoBlocker:
         self._last_expiry_check = current
         self._unblock_expired()
 
-    def _meets_min_severity(self, event_type: str) -> bool:
-        if event_type not in EVENT_SEVERITY:
+    def _meets_min_severity(self, event_type: str, severity: Optional[str] = None) -> bool:
+        """event_type's level (or a plugin event's own severity) reaches
+        auto_block.min_severity. A plugin's events only qualify when the
+        plugin is configured with allow_auto_block: true -- the never-block
+        rules in maybe_block() apply to them all the same."""
+        if event_type.startswith("plugin_"):
+            from src.plugins import registry
+
+            plugin_type = registry.lookup(event_type)
+            if plugin_type is None or not plugin_type.auto_block:
+                return False
+            level = severity if severity in SEVERITY_LEVELS else plugin_type.default_severity
+        elif event_type in EVENT_SEVERITY:
+            level = EVENT_SEVERITY[event_type]
+        else:
             return False
         min_severity = self.config.auto_block.min_severity
         if min_severity not in SEVERITY_LEVELS:
@@ -276,7 +289,7 @@ class AutoBlocker:
                 min_severity, SEVERITY_LEVELS,
             )
             return False
-        return SEVERITY_LEVELS.index(EVENT_SEVERITY[event_type]) >= SEVERITY_LEVELS.index(min_severity)
+        return SEVERITY_LEVELS.index(level) >= SEVERITY_LEVELS.index(min_severity)
 
     def _apply_block(self, event: Event, target: Optional[str] = None) -> None:
         ip = target or event.source_ip
