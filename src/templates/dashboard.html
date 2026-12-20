@@ -316,6 +316,7 @@
         <select id="live-filter-type" aria-label="Show only one event type">
           <option value="">All types</option>
           {% for type in event_types %}<option value="{{ type }}">{{ type }}</option>{% endfor %}
+          {% for type, meta in plugin_types.items() %}<option value="{{ type }}">{{ meta.label }} (plugin)</option>{% endfor %}
         </select>
         <select id="live-filter-severity" aria-label="Show only one severity or higher">
           <option value="">All severities</option>
@@ -531,8 +532,11 @@ let currentRange = "24h";
 let timelineChart = null;
 let distributionChart = null;
 
+// built-in types from the table above, plugin types (plugin_<name>_<type>)
+// from the live script's plugin table or palette, anything else muted
 function typeColor(type) {
-  return TYPE_COLORS[type] || MUTED;
+  if (Object.prototype.hasOwnProperty.call(TYPE_COLORS, type)) return TYPE_COLORS[type];
+  return livePluginColor(type) || MUTED;
 }
 
 function formatBucket(iso, range) {
@@ -562,7 +566,7 @@ function renderTimeline(data) {
   }
   const types = Object.keys(data.series).sort();
   const datasets = types.map((type, i) => ({
-    label: type,
+    label: livePluginLabel(type) || type,
     data: data.series[type],
     borderColor: typeColor(type),
     backgroundColor: typeColor(type) + "33",
@@ -571,7 +575,7 @@ function renderTimeline(data) {
     pointHoverRadius: 4,
     tension: 0.25,
     fill: i === 0 ? "origin" : "-1",
-    hidden: hidden.has(type),
+    hidden: hidden.has(livePluginLabel(type) || type),
   }));
 
   if (timelineChart) {
@@ -600,9 +604,10 @@ function renderTimeline(data) {
 }
 
 function renderDistribution(data) {
-  const labels = Object.keys(data.by_type);
-  const counts = labels.map(type => data.by_type[type]);
-  const colors = labels.map(typeColor);
+  const types = Object.keys(data.by_type);
+  const labels = types.map(type => livePluginLabel(type) || type);
+  const counts = types.map(type => data.by_type[type]);
+  const colors = types.map(typeColor);
 
   if (distributionChart) {
     distributionChart.data.labels = labels;
@@ -735,6 +740,13 @@ const LIVE = {{ live_stream|tojson }};
 const LIVE_EVENT_TYPES = new Set({{ event_types|tojson }});
 const LIVE_SEVERITY = {{ event_severity|tojson }};
 const LIVE_SEVERITY_LEVELS = {{ severity_levels|tojson }};
+// the loaded plugins' event types: {type: {label, color, severity}}, all
+// server data; the label is plain text from the plugin's declaration
+const LIVE_PLUGIN_TYPES = {{ plugin_types|tojson }};
+// colors for plugin types the server sent none for (e.g. a plugin that is
+// no longer loaded): the same palette and FNV-1a choice as
+// src/plugins/registry.py
+const LIVE_PLUGIN_PALETTE = {{ plugin_palette|tojson }};
 const LIVE_HIGHLIGHT_MS = 2500;
 // readable names for the summary rows; anything else is shown as sent
 const LIVE_TYPE_LABELS = {
@@ -754,13 +766,37 @@ function liveLookup(table, key) {
   return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
 }
 
+function livePluginType(type) {
+  return typeof type === "string" && type.startsWith("plugin_") ? liveLookup(LIVE_PLUGIN_TYPES, type) : undefined;
+}
+
+// a palette color for any plugin type, "" for every other type
+function livePluginColor(type) {
+  if (typeof type !== "string" || !type.startsWith("plugin_") || !LIVE_PLUGIN_PALETTE.length) return "";
+  const known = livePluginType(type);
+  if (known && LIVE_PLUGIN_PALETTE.includes(known.color)) return known.color;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < type.length; i++) {
+    hash = Math.imul(hash ^ type.charCodeAt(i), 0x01000193) >>> 0;
+  }
+  return LIVE_PLUGIN_PALETTE[hash % LIVE_PLUGIN_PALETTE.length];
+}
+
+// the declared label of a loaded plugin's type, "" otherwise
+function livePluginLabel(type) {
+  const known = livePluginType(type);
+  return known ? String(known.label ?? "") : "";
+}
+
 function liveSeverity(type) {
+  const plugin = livePluginType(type);
+  if (plugin) return LIVE_SEVERITY_LEVELS.includes(plugin.severity) ? plugin.severity : "low";
   const level = liveLookup(LIVE_SEVERITY, type);
   return LIVE_SEVERITY_LEVELS.includes(level) ? level : "low";
 }
 
 function liveTypeLabel(type) {
-  return liveLookup(LIVE_TYPE_LABELS, type) || String(type ?? "");
+  return liveLookup(LIVE_TYPE_LABELS, type) || livePluginLabel(type) || String(type ?? "");
 }
 
 // "Mountain View, United States (US), AS15169 Google LLC" from the

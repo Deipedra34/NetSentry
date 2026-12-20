@@ -12,6 +12,7 @@ import ipaddress
 import logging
 import math
 import secrets
+import sys
 import threading
 import time
 from functools import wraps
@@ -923,6 +924,8 @@ def create_app(  # nosec B107
             event_severity=EVENT_SEVERITY,
             severity_levels=list(SEVERITY_LEVELS),
             severity_colors={level: style.color for level, style in SEVERITY_STYLES.items()},
+            plugin_types=_plugin_types(),
+            plugin_palette=_plugin_palette(),
         )
 
     @app.route("/api/events")
@@ -1077,6 +1080,28 @@ def create_app(  # nosec B107
         return jsonify({"status": "ok"})
 
     return app
+
+
+def _plugin_types() -> Dict[str, Dict[str, str]]:
+    """The loaded plugins' event types for the dashboard: label, color
+    and the level the type counts as (src/plugins/registry.py). Empty
+    unless plugins were loaded in this process."""
+    if "src.plugins.registry" not in sys.modules:
+        return {}
+    from src.notifications import event_level
+    from src.plugins import registry
+
+    return {
+        entry.event_type: {"label": entry.label, "color": entry.color, "severity": event_level(entry.event_type)}
+        for entry in registry.registered()
+    }
+
+
+def _plugin_palette() -> List[str]:
+    """The default colors for plugin event types."""
+    from src.plugins.registry import PALETTE
+
+    return list(PALETTE)
 
 
 def ensure_self_signed_cert(cert_path: str | Path, key_path: str | Path) -> Tuple[Path, Path]:
