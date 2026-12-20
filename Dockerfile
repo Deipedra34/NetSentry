@@ -40,6 +40,10 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
+# Plugins are not part of the image: .dockerignore leaves out everything in
+# plugins/ but its README, and the plugins: section of config.yaml is off by
+# default. Mount reviewed plugins read-only at /app/plugins instead (see
+# docker-compose.yml); their state goes to data/plugins/ in the data volume.
 COPY . .
 RUN mkdir -p data logs captures reports certs \
     && chown netsentry:netsentry data logs captures reports certs \

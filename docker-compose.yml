@@ -109,12 +109,27 @@ services:
     # as the proxy's address -- raise the limit to match. X-Forwarded-For is
     # never trusted. No proxy is added to this file. See README.md
     # "Live Event Stream".
+    #
+    # Plugins (plugins: in config.yaml): custom detectors are never baked
+    # into the image. To use them, uncomment the ./plugins line below so the
+    # folder is mounted READ-ONLY, then list them in plugins.load and set
+    # plugins.enabled: true. Plugins are trusted code that runs with the
+    # container's capabilities -- review every one and pin it with sha256.
+    # The folder and its files must be owned by root or by the container
+    # user (uid 1000) and not writable by group or others, or they are
+    # refused:
+    #   sudo chown -R root:root plugins && chmod -R go-w plugins
+    # Check them inside the running container with:
+    #   docker compose exec netsentry python main.py --check-plugins
+    # Plugin state is kept in data/plugins/, inside the ./data volume.
+    # See README.md "Plugins" and docs/plugins.md.
     volumes:
       - ./data:/app/data          # database (incl. dashboard users), session key, ML model, JA3 blocklist, GeoIP databases
       - ./captures:/app/captures  # PCAP exports
       - ./reports:/app/reports    # PDF reports (scheduled, and CLI on-demand)
       - ./logs:/app/logs          # log files
       # - ./siem:/app/siem        # SIEM file output (see above)
+      # - ./plugins:/app/plugins:ro  # custom detector plugins, read-only (see above)
       - ./config.yaml:/app/config.yaml:ro
 
     restart: unless-stopped
