@@ -8,12 +8,13 @@ packets, which attackers control.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import unicodedata
 from dataclasses import dataclass, replace
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
-from src.plugins.api import API_VERSION, SEVERITIES, PluginInfo
+from src.plugins.api import API_VERSION, SEVERITIES, PluginEvent, PluginInfo
 from src.plugins.loader import PluginLoadError
 
 # longest PluginInfo texts, after cleaning
@@ -145,3 +146,60 @@ def validate_event_types(plugin: str, event_types: Any) -> Dict[str, EventTypeSp
     if len(event_types) > MAX_EVENT_TYPES:
         raise PluginLoadError(f"info.event_types declares more than {MAX_EVENT_TYPES} event types")
     return {short: _declaration(plugin, short, declaration) for short, declaration in event_types.items()}
+
+
+class InvalidEvent(ValueError):
+    """A plugin returned an event NetSentry can't accept; it is dropped
+    and counted as a plugin error."""
+
+
+@dataclass(frozen=True)
+class CheckedEvent:
+    """A plugin event that passed validation, ready to become an Event."""
+
+    spec: EventTypeSpec
+    source_ip: str
+    details: str
+    destination_ip: Optional[str]
+    destination_port: Optional[int]
+    severity: str
+
+
+def _address(value: Any, field: str) -> str:
+    """value as a canonical IP address string. Only plain address text is
+    accepted -- no ranges, zone ids, brackets or ports."""
+    if not isinstance(value, str):
+        raise InvalidEvent(f"{field} must be a string, not {type(value).__name__}")
+    try:
+        if "%" in value:  # an IPv6 zone id names a local interface, not a source
+            raise ValueError(value)
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        raise InvalidEvent(f"{field} {clean_text(value, 60)!r} is not an IP address") from None
+
+
+def check_event(event: Any, specs: Dict[str, EventTypeSpec]) -> CheckedEvent:
+    """Validates one returned event against the plugin's declared types.
+    Raises InvalidEvent with a short reason for anything unacceptable."""
+    if not isinstance(event, PluginEvent):
+        raise InvalidEvent(f"process_packet returned a {type(event).__name__}, not a PluginEvent")
+    event_type = event.event_type
+    spec = specs.get(event_type) if isinstance(event_type, str) else None
+    if spec is None:
+        shown = clean_text(event_type, 40) if isinstance(event_type, str) else type(event_type).__name__
+        raise InvalidEvent(f"event type {shown!r} is not declared in info.event_types")
+    source = _address(event.source_ip, "source_ip")
+    destination = None if event.destination_ip is None else _address(event.destination_ip, "destination_ip")
+    port = event.destination_port
+    if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 0 <= port <= 65535):
+        raise InvalidEvent("destination_port must be a whole number from 0 to 65535")
+    if not isinstance(event.details, str):
+        raise InvalidEvent(f"details must be a string, not {type(event.details).__name__}")
+    return CheckedEvent(
+        spec=spec,
+        source_ip=source,
+        details=event.details,
+        destination_ip=destination,
+        destination_port=port,
+        severity=spec.default_severity,
+    )
