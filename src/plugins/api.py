@@ -13,12 +13,15 @@ not a sandbox (docs/plugin-design.md).
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from operator import attrgetter
-from typing import Any, Callable, Dict, Iterable, Optional, Tuple
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 __all__ = [
     "API_VERSION",
@@ -29,6 +32,7 @@ __all__ = [
     "PluginContext",
     "PluginEvent",
     "PluginInfo",
+    "PluginState",
 ]
 
 # The plugin API's major version. A plugin declares the version it was
@@ -202,6 +206,110 @@ class AddressHelpers:
     aggregate: Callable[..., Any]
 
 
+class PluginState:
+    """A small persistent key-value store, one per plugin, kept in
+    data/plugins/<name>/state.json.
+
+    Keys are strings of up to MAX_KEY_LENGTH characters, values anything
+    JSON can hold. Values are stored as JSON text, so get() always returns
+    a fresh copy. The whole store is capped at max_bytes of JSON: set()
+    raises ValueError rather than going over. Nothing is written until
+    save() (NetSentry calls it after teardown()); the folder is created
+    then, readable only by NetSentry's user.
+    """
+
+    MAX_BYTES = 256 * 1024
+    MAX_KEY_LENGTH = 128
+    FILE_NAME = "state.json"
+
+    def __init__(self, directory: Path, max_bytes: int = MAX_BYTES, logger: Optional[logging.Logger] = None) -> None:
+        self._directory = Path(directory)
+        self._max_bytes = max_bytes
+        self._logger = logger or logging.getLogger("netsentry.plugins")
+        self._values: Dict[str, str] = {}
+        self._size = 2  # "{}"
+        self._dirty = False
+        self._load()
+
+    @property
+    def size(self) -> int:
+        """Roughly how many bytes of JSON the store holds."""
+        return self._size
+
+    def _entry_size(self, key: str, text: str) -> int:
+        return len(json.dumps(key)) + len(text) + 2  # ": " / ", "
+
+    def _load(self) -> None:
+        path = self._directory / self.FILE_NAME
+        try:
+            if not path.is_file() or path.is_symlink():
+                return
+            if path.stat().st_size > self._max_bytes:
+                self._logger.warning("Plugin state %s is larger than %d bytes; starting empty", path.name,
+                                     self._max_bytes)
+                return
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self._logger.warning("Plugin state could not be read; starting empty", exc_info=True)
+            return
+        if not isinstance(data, dict):
+            self._logger.warning("Plugin state is not a JSON object; starting empty")
+            return
+        for key, value in data.items():
+            if isinstance(key, str) and len(key) <= self.MAX_KEY_LENGTH:
+                text = json.dumps(value)
+                self._values[key] = text
+                self._size += self._entry_size(key, text)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        """The value stored under key (a copy), or default."""
+        text = self._values.get(key)
+        return default if text is None else json.loads(text)
+
+    def set(self, key: str, value: Any) -> None:
+        """Stores value under key. Raises ValueError for a bad key, a value
+        JSON can't hold, or when the store would grow past its cap."""
+        if not isinstance(key, str) or not key or len(key) > self.MAX_KEY_LENGTH:
+            raise ValueError(f"state keys must be strings of 1 to {self.MAX_KEY_LENGTH} characters")
+        try:
+            text = json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"state values must be plain JSON data: {exc}") from None
+        old = self._values.get(key)
+        size = self._size + self._entry_size(key, text) - (self._entry_size(key, old) if old is not None else 0)
+        if size > self._max_bytes:
+            raise ValueError(f"plugin state is capped at {self._max_bytes} bytes")
+        self._values[key] = text
+        self._size = size
+        self._dirty = True
+
+    def delete(self, key: str) -> None:
+        """Removes key, if it's there."""
+        old = self._values.pop(key, None)
+        if old is not None:
+            self._size -= self._entry_size(key, old)
+            self._dirty = True
+
+    def keys(self) -> List[str]:
+        """Every key in the store."""
+        return list(self._values)
+
+    def save(self) -> None:
+        """Writes the store to disk if it changed, atomically (a temporary
+        file renamed over the old one)."""
+        if not self._dirty:
+            return
+        self._directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = self._directory / self.FILE_NAME
+        temporary = self._directory / (self.FILE_NAME + ".tmp")
+        body = "{" + ", ".join(f"{json.dumps(k)}: {v}" for k, v in self._values.items()) + "}"
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(body)
+        os.replace(temporary, path)
+        self._dirty = False
+
+
 @dataclass(frozen=True)
 class PluginContext:
     """Everything NetSentry gives a plugin, passed once to setup().
@@ -212,6 +320,8 @@ class PluginContext:
     logger: a logger named netsentry.plugin.<name>
     monotonic: a monotonic clock in seconds, for measuring intervals
     addresses: the address helper functions (AddressHelpers)
+    state: the plugin's own small persistent store (PluginState), or None
+        when NetSentry runs without one (e.g. --check-plugins)
 
     Nothing else is reachable from here on purpose: no configuration, no
     database, no credentials, no engine. (Python can't stop a plugin from
@@ -223,6 +333,7 @@ class PluginContext:
     logger: logging.Logger
     monotonic: Callable[[], float]
     addresses: AddressHelpers
+    state: Optional[PluginState] = None
 
 
 class BasePlugin(ABC):

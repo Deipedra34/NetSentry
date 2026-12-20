@@ -64,7 +64,7 @@ def test_process_packet_returns_plugin_events() -> None:
 
 def test_the_context_exposes_only_the_documented_attributes() -> None:
     names = {f.name for f in dataclasses.fields(PluginContext)}
-    assert names == {"name", "settings", "logger", "monotonic", "addresses"}
+    assert names == {"name", "settings", "logger", "monotonic", "addresses", "state"}
     public = {attr for attr in dir(_context()) if not attr.startswith("_")}
     assert public == names
 
