@@ -45,3 +45,24 @@ def read_sources(location: PluginLocation) -> Dict[str, bytes]:
 def file_hash(data: bytes) -> str:
     """The SHA-256 of one plugin file's bytes, as lower-case hex."""
     return hashlib.sha256(data).hexdigest()
+
+
+def package_hash(sources: Dict[str, bytes]) -> str:
+    """The SHA-256 over every file of a package plugin (see the module
+    docstring for the framing), as lower-case hex."""
+    digest = hashlib.sha256()
+    for relative in sorted(sources):
+        data = sources[relative]
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    return digest.hexdigest()
+
+
+def plugin_hash(location: PluginLocation, sources: Dict[str, bytes]) -> str:
+    """The pin for a plugin's code: file_hash() for a single file,
+    package_hash() for a package."""
+    if location.kind == "file":
+        return file_hash(sources[location.relative(location.root)])
+    return package_hash(sources)
