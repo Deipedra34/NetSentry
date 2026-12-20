@@ -74,3 +74,53 @@ def test_main_runs_list_plugins_without_capture(plugin_dir: Path) -> None:
         assert main.main(["--list-plugins"]) == 0
     sniffer.assert_not_called()
     database.assert_not_called()
+
+
+def test_plugins_hash_prints_the_loader_pin(plugin_dir: Path) -> None:
+    path = write_plugin(plugin_dir, "abc")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    code, text = _run(cli.plugins_hash, _config(plugin_dir, []), "abc")
+    assert code == 0
+    assert f"sha256 of plugins/abc.py: {digest}" in text
+    assert f'    - name: abc\n      sha256: "{digest}"' in text
+
+
+def test_the_printed_pin_is_accepted_by_the_loader(plugin_dir: Path) -> None:
+    from src.plugins.host import ACTIVE, build_plugin_host
+
+    package = plugin_dir / "pkg_plugin"
+    package.mkdir()
+    package.chmod(0o755)
+    from tests.plugin_helpers import plugin_source
+
+    (package / "__init__.py").write_text(plugin_source("pkg_plugin"))
+    _, text = _run(cli.plugins_hash, _config(plugin_dir, []), "pkg_plugin")
+    pin = text.split("sha256: \"")[1].split("\"")[0]
+    host = build_plugin_host(_config(plugin_dir, [{"name": "pkg_plugin", "sha256": pin}], require_hash=True))
+    assert host is not None and host.record("pkg_plugin").status == ACTIVE
+
+
+def test_plugins_hash_errors(plugin_dir: Path, capsys) -> None:
+    assert cli.plugins_hash(_config(plugin_dir, []), "missing_one") == 1
+    assert "neither plugins/missing_one.py" in capsys.readouterr().err
+    assert cli.plugins_hash(_config(plugin_dir, []), "../etc") == 1
+    assert "invalid plugin name" in capsys.readouterr().err
+
+
+def test_plugins_hash_warns_about_unsafe_permissions(plugin_dir: Path, capsys) -> None:
+    import os
+
+    path = write_plugin(plugin_dir, "abc")
+    if os.name == "nt":
+        return
+    path.chmod(0o666)
+    assert cli.plugins_hash(_config(plugin_dir, []), "abc", out=io.StringIO()) == 0
+    assert "would refuse to load it" in capsys.readouterr().err
+
+
+def test_main_runs_plugins_hash(plugin_dir: Path) -> None:
+    write_plugin(plugin_dir, "abc")
+    with patch("main.load_config", return_value=_config(plugin_dir, [])), patch("main.setup_logging"), \
+            patch("main.NetworkSniffer") as sniffer:
+        assert main.main(["--plugins-hash", "abc"]) == 0
+    sniffer.assert_not_called()

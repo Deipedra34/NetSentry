@@ -70,3 +70,26 @@ def list_plugins(config: Config, out: Optional[IO[str]] = None) -> int:
             print(f"  {name}", file=out)
     print("Run --check-plugins to load and test the configured plugins.", file=out)
     return 0
+
+
+def plugins_hash(config: Config, name: str, out: Optional[IO[str]] = None) -> int:
+    """--plugins-hash NAME: the SHA-256 pin of a plugin in the plugin
+    directory -- the same bytes and hashing the loader uses -- with the
+    config.yaml lines to paste. Reads the files; runs none of the code."""
+    out = out or sys.stdout
+    try:
+        directory = resolve_directory(config.plugins.directory)
+        location = locate_plugin(name, directory)
+        digest = plugin_hash(location, read_sources(location))
+    except PluginRefused as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    try:
+        check_permissions(location)
+    except PluginRefused as exc:
+        print(f"Warning: NetSentry would refuse to load it as it is: {exc}", file=sys.stderr)
+    print(f"sha256 of {location.display}: {digest}", file=out)
+    print("Review the code before pinning it. In config.yaml:", file=out)
+    print("plugins:\n  load:", file=out)
+    print(f"    - name: {name}\n      sha256: \"{digest}\"", file=out)
+    return 0

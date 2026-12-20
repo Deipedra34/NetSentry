@@ -157,6 +157,11 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="List the configured plugins and their checks, and the files in the plugin directory "
         "that aren't enabled (never imported).",
     )
+    plugins_group.add_argument(
+        "--plugins-hash",
+        metavar="NAME",
+        help="Print the SHA-256 pin of plugin NAME in the plugin directory, ready for config.yaml.",
+    )
     report_group = parser.add_argument_group(
         "reports", "Write a PDF summary report from the database and exit (no packet capture)."
     )
@@ -665,6 +670,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         from src.plugins import cli as plugin_cli
 
         return plugin_cli.list_plugins(config)
+
+    if args.plugins_hash:
+        from src.plugins import cli as plugin_cli
+
+        return plugin_cli.plugins_hash(config, args.plugins_hash)
 
     if args.notify_test:
         return run_notify_test(config)
