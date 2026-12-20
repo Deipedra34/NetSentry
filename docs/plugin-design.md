@@ -247,14 +247,30 @@ lines, CEF extension text and HTML through every path.
 
 ### Packet view overhead
 
-`PacketView` is a frozen, slotted dataclass copied field by field from the
+`PacketView` is a frozen, slotted dataclass with the same fields as the
 `PacketInfo` the sniffer built. It is built once per packet, only when at
 least one plugin is active, and shared by all plugins, which is safe
-because it is immutable. Its tuple fields stay tuples. Measured on an
-Apple M4 with Python 3.13, building one view takes about 1.5 µs, small
-next to the per-packet cost of Scapy dissection. The view carries headers
-and parsed fields only. `PacketInfo.raw_packet` (the Scapy object, kept
-for PCAP export) is never copied, and no payload bytes are exposed.
+because it is immutable. Its tuple fields stay tuples.
+
+A frozen dataclass's own `__init__` sets each of its 41 fields through a
+checked `object.__setattr__`. `PacketView.from_packet` reads all fields
+with one `operator.attrgetter` call and fills the slots through their
+descriptors instead, which gives the same object. Measured with `timeit`
+on an Apple M4 with Python 3.13 (200,000 runs, a typical TCP packet):
+
+| Step | Time per packet |
+|---|---|
+| Building the sniffer's `PacketInfo` (for comparison) | about 1.5 µs |
+| `PacketView` through the frozen `__init__` | about 6.6 µs |
+| `PacketView.from_packet` (what the engine uses) | about 2.8 µs |
+
+That is small next to the per-packet cost of Scapy's dissection, and it
+is paid once per packet however many plugins run. With plugins disabled
+it is not paid at all.
+
+The view carries headers and parsed fields only. `PacketInfo.raw_packet`
+(the Scapy object, kept for PCAP export) is never copied, and no payload
+bytes are exposed.
 
 ## Non-goals
 

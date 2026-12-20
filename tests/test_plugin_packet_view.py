@@ -93,3 +93,24 @@ def test_missing_attributes_get_the_defaults() -> None:
 
 def test_syn_ack_is_not_a_connection_attempt() -> None:
     assert not PacketView.from_packet(_packet(tcp_flags="SA")).is_syn
+
+
+def test_the_fast_path_builds_the_same_view_as_the_dataclass_init() -> None:
+    packet = _packet(
+        src_port=1, dst_port=2, tcp_flags="PA", icmp_type=8, icmp_code=0, is_arp=False,
+        dns_qname="a.example", dns_qtype="TXT", tls_ja3="0" * 32, dhcp_message_type="ACK",
+        length=1500, ip_length=1480, ip_version=6, hop_limit=64, flow_label=7,
+        ipv6_extension_headers=("fragment",), is_fragment=True, ndp_target="fe80::1",
+        ra_router_lifetime=1800, ra_prefixes=("2001:db8::/64",), dhcpv6_message_type="REPLY",
+    )
+    expected = PacketView(**{
+        f.name: getattr(packet, f.name) for f in dataclasses.fields(PacketView)
+    })
+    assert PacketView.from_packet(packet) == expected
+
+
+def test_a_view_built_by_the_fast_path_is_still_frozen() -> None:
+    view = PacketView.from_packet(_packet())
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        view.dst_port = 80  # type: ignore[misc]
+    assert hash(view) == hash(PacketView.from_packet(_packet()))
