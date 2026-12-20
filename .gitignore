@@ -59,6 +59,11 @@ netsentry.log
 # SIEM file output (anchored: src/siem/ is source code)
 /siem/
 *.ndjson
+# local plugins (anchored: src/plugins/ and examples/plugins/ are source
+# code) and their state; only the placeholder README is tracked
+/plugins/*
+!/plugins/README.md
+/data/plugins/
 
 # --- Environment / secrets ---
 .env

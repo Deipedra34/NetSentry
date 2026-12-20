@@ -24,6 +24,12 @@ siem/
 *.ndjson
 data/*.mmdb
 data/*.joblib
+data/plugins/
+
+# --- Plugins: never baked into the image; mount them read-only instead
+# (see docker-compose.yml). Root-level only: src/plugins/ is source code.
+plugins/*
+!plugins/README.md
 
 # --- Secrets ---
 .env
