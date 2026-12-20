@@ -93,3 +93,17 @@ def plugin_dir(tmp_path: Path) -> Iterator[Path]:
     registry.clear()
     for key in [k for k in sys.modules if k.startswith("netsentry_plugin_")]:
         del sys.modules[key]
+
+
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples" / "plugins"
+
+
+def load_example(directory: Path, name: str, config: dict | None = None, state_root: Path | None = None) -> PluginHost:
+    """A host that has loaded examples/plugins/<name>.py from a copy in
+    directory, the way NetSentry loads any plugin."""
+    path = directory / f"{name}.py"
+    path.write_bytes((EXAMPLES / f"{name}.py").read_bytes())
+    path.chmod(0o644)
+    host = make_host(directory, [{"name": name, "config": config or {}}], state_root=state_root)
+    host.load()
+    return host
