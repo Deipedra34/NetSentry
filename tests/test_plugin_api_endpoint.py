@@ -70,6 +70,6 @@ def test_basic_auth_protects_it_too(plugin_dir: Path, in_memory_db: Database) ->
 
 def test_there_is_no_endpoint_to_load_or_upload_plugins(in_memory_db: Database) -> None:
     app = create_app(in_memory_db, plugin_host=MagicMock())
-    rules = [rule for rule in app.url_map.iter_rules() if "plugin" in rule.rule]
-    assert [r.rule for r in rules] == ["/api/plugins"]
+    rules = sorted((rule for rule in app.url_map.iter_rules() if "plugin" in rule.rule), key=lambda r: r.rule)
+    assert [r.rule for r in rules] == ["/api/plugins", "/api/plugins/<name>/disable"]
     assert rules[0].methods is not None and "POST" not in rules[0].methods

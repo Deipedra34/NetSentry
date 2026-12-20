@@ -399,6 +399,18 @@ LOCAL_CSRF_REFUSED = "Missing or invalid CSRF token. Reload the page and try aga
 MAX_BULK_UNBLOCK = 500
 
 
+def _is_local_request(bind_host: Optional[str]) -> bool:
+    """The dashboard only listens on loopback, the request came from
+    loopback, and the Host header names a loopback host (so a DNS-rebinding
+    page can't pass as local) -- the auth-off rule for write actions."""
+    hostname = urlsplit("//" + (request.host or "")).hostname
+    try:
+        remote_is_loopback = ipaddress.ip_address(request.remote_addr or "").is_loopback
+    except ValueError:
+        remote_is_loopback = False
+    return is_loopback_host(bind_host) and remote_is_loopback and is_loopback_host(hostname)
+
+
 def _init_block_management(
     app: Flask,
     database: Database,
@@ -1093,6 +1105,60 @@ def create_app(  # nosec B107
         except Exception:  # noqa: BLE001 - a broken status must not take the dashboard down
             app.logger.exception("Failed to read the plugin status")
             return jsonify({"error": "plugin status unavailable, see the NetSentry log"}), 500
+
+    # a page served by this dashboard knows this token; with auth off it
+    # guards the one plugin action like the block management writes
+    local_csrf_token = app.config.setdefault("NETSENTRY_LOCAL_CSRF_TOKEN", secrets.token_urlsafe(32))
+
+    @app.route("/api/plugins/<name>/disable", methods=["POST"])
+    @login_required
+    def api_plugin_disable(name: str) -> Any:
+        """The one plugin action: stop a running plugin for the rest of this
+        run (it is back at the next start). Admins only, CSRF protected,
+        written to the audit log; with auth off, only from this machine
+        while the dashboard listens on localhost. Takes no code, paths or
+        settings."""
+        from src.database import AuditEntry
+
+        user = g.get("current_user")
+        actor = user.username if auth_enabled and user is not None else ACTOR_LOCAL
+
+        def audit(result: str, details: str) -> None:
+            database.add_audit_entry(
+                AuditEntry(
+                    actor=printable(actor, 64) or "unknown",
+                    action="plugin_disable",
+                    target=printable(name, 64) or "-",
+                    result=result,
+                    details=printable(details, 500),
+                )
+            )
+
+        if auth_enabled:
+            if user is None or user.role != ROLE_ADMIN:
+                audit("refused", "refused by rule 'admin_required': the admin role is required")
+                return jsonify({"error": "the admin role is required"}), 403
+        else:
+            if not _is_local_request(bind_host):
+                actor = "anonymous"
+                audit("refused", f"refused by rule 'network_write_without_auth': {NETWORK_WRITE_REFUSED}")
+                return jsonify({"error": NETWORK_WRITE_REFUSED, "rule": "network_write_without_auth"}), 403
+            if not secrets.compare_digest(request.headers.get(CSRF_HEADER, ""), local_csrf_token):
+                return jsonify({"error": LOCAL_CSRF_REFUSED}), 400
+        from src.config import PLUGIN_NAME_PATTERN
+
+        record = (
+            plugin_host.record(name)
+            if plugin_host is not None and PLUGIN_NAME_PATTERN.fullmatch(name)
+            else None
+        )
+        if record is None or plugin_host is None:
+            return jsonify({"error": "no such plugin"}), 404
+        if not plugin_host.disable(name, f"disabled by {printable(actor, 64)} from the dashboard"):
+            return jsonify({"error": f"plugin {name} is not running"}), 409
+        audit("success", "disabled for the rest of this run")
+        logger.warning("Plugin %s disabled from the dashboard by %s", name, printable(actor, 64))
+        return jsonify({"message": f"plugin {name} is disabled until NetSentry restarts", "plugin": record.summary()})
 
     # deliberately public, even with auth.enabled: it reveals nothing but
     # "the dashboard is up", and the Docker HEALTHCHECK (and other uptime
