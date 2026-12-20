@@ -417,3 +417,27 @@ class PluginHost:
         """Every configured plugin's summary, for /api/plugins."""
         with self._lock:
             return [record.summary() for record in self.records]
+
+
+def build_plugin_host(config: Any) -> Optional[PluginHost]:
+    """The PluginHost for a capture run, loaded, or None when plugins are
+    disabled. Problems in the plugins section are logged; an invalid
+    plugins.load entry is skipped, the rest still load."""
+    from src.config import validate_plugins
+
+    settings = config.plugins
+    entries, problems = validate_plugins(settings)
+    for problem in problems:
+        logger.error("%s", problem)
+    if not settings.enabled:
+        return None
+    if not entries:
+        logger.info("plugins.enabled is on, but plugins.load names no plugins; none are loaded")
+    host = PluginHost(
+        settings,
+        entries,
+        aggregate_prefix_length=config.ipv6.aggregate_prefix_length,
+        whitelist=config.whitelist,
+    )
+    host.load()
+    return host

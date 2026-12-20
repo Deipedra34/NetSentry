@@ -532,10 +532,15 @@ def stop_background_dashboards() -> None:
 
 
 def run_web_dashboard(
-    database: Database, config: Config, blocking: bool, siem: Optional[SiemForwarder] = None
+    database: Database,
+    config: Config,
+    blocking: bool,
+    siem: Optional[SiemForwarder] = None,
+    plugin_host: Optional[Any] = None,
 ) -> Optional[threading.Thread]:
     """Starts the Flask dashboard. siem, when capture is forwarding events,
-    feeds the dashboard's SIEM status.
+    feeds the dashboard's SIEM status; plugin_host, when capture runs
+    plugins, its Plugins panel.
 
     blocking=True runs it in the current thread and never comes back (until
     you Ctrl+C it). blocking=False spins it up on a daemon thread instead and
@@ -565,6 +570,7 @@ def run_web_dashboard(
         bind_host=config.web.host,
         siem_status=siem.status if siem is not None else lambda: _siem_not_running(config),
         live_stream_config=config.live_stream,
+        plugin_host=plugin_host,
     )
 
     ssl_context = None
@@ -719,6 +725,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             report_scheduler.describe(),
             config.reports.output_dir,
         )
+    plugin_host = None
+    if config.plugins.enabled:
+        # imported only when plugins are on: with them off, nothing in
+        # src/plugins/ is loaded at all
+        from src.plugins.host import build_plugin_host
+
+        plugin_host = build_plugin_host(config)
     engine = DetectionEngine(
         database,
         detectors,
@@ -730,10 +743,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         geoip=geoip,
         report_scheduler=report_scheduler,
         siem=siem,
+        plugin_host=plugin_host,
     )
 
     if args.web:
-        run_web_dashboard(database, config, blocking=False, siem=siem)
+        run_web_dashboard(database, config, blocking=False, siem=siem, plugin_host=plugin_host)
 
     interfaces = args.interface if args.interface else config.interfaces
     sniffer = NetworkSniffer(
@@ -762,6 +776,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             engine.packet_count,
             engine.event_count,
         )
+        if plugin_host is not None:
+            # never raises: one plugin's teardown can't stop the shutdown
+            plugin_host.teardown()
         if siem is not None:
             siem.close()
         notifier.close()
