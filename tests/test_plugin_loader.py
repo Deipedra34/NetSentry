@@ -9,7 +9,7 @@ from typing import Iterator
 import pytest
 
 from src.plugins.hashing import read_sources
-from src.plugins.loader import PluginLoadError, import_plugin, short_reason
+from src.plugins.loader import PluginLoadError, find_plugin_class, import_plugin, short_reason
 from src.plugins.paths import locate_plugin
 
 
@@ -165,3 +165,49 @@ def test_the_finder_is_gone_after_a_successful_import(plugin_dir: Path) -> None:
     assert module.__path__ == []
     with pytest.raises(ImportError):
         __import__("netsentry_plugin_abc.late")
+
+
+HEADER = "from src.plugins.api import BasePlugin, PluginInfo\n"
+CLASS = (
+    "class {cls}(BasePlugin):\n"
+    "    info = PluginInfo(name='abc', version='1', api_version=1)\n"
+    "    def process_packet(self, packet):\n"
+    "        return None\n"
+)
+
+
+def test_the_plugin_class_is_found(plugin_dir: Path) -> None:
+    (plugin_dir / "abc.py").write_text(HEADER + CLASS.format(cls="Abc"))
+    plugin_class = find_plugin_class(_load(plugin_dir))
+    assert plugin_class.__name__ == "Abc"
+
+
+def test_imported_base_classes_do_not_count(plugin_dir: Path) -> None:
+    (plugin_dir / "abc.py").write_text(HEADER + "from src.plugins.api import BasePlugin as Base\n")
+    with pytest.raises(PluginLoadError, match="defines no BasePlugin subclass"):
+        find_plugin_class(_load(plugin_dir))
+
+
+def test_two_plugin_classes_are_ambiguous(plugin_dir: Path) -> None:
+    (plugin_dir / "abc.py").write_text(HEADER + CLASS.format(cls="One") + CLASS.format(cls="Two"))
+    with pytest.raises(PluginLoadError, match=r"more than one BasePlugin subclass \(One, Two\)"):
+        find_plugin_class(_load(plugin_dir))
+
+
+def test_an_abstract_plugin_class_is_refused(plugin_dir: Path) -> None:
+    (plugin_dir / "abc.py").write_text(HEADER + "class Abc(BasePlugin):\n    info = None\n")
+    with pytest.raises(PluginLoadError, match="does not implement process_packet"):
+        find_plugin_class(_load(plugin_dir))
+
+
+def test_a_package_may_define_its_class_in_a_submodule(plugin_dir: Path) -> None:
+    _package(plugin_dir, {"__init__.py": "from .impl import Abc\n", "impl.py": HEADER + CLASS.format(cls="Abc")})
+    assert find_plugin_class(_load(plugin_dir)).__name__ == "Abc"
+
+
+def test_a_class_from_another_plugin_does_not_count(plugin_dir: Path) -> None:
+    (plugin_dir / "other.py").write_text(HEADER + CLASS.format(cls="Other"))
+    _load(plugin_dir, "other")
+    (plugin_dir / "abc.py").write_text("from netsentry_plugin_other import Other\n")
+    with pytest.raises(PluginLoadError, match="defines no BasePlugin subclass"):
+        find_plugin_class(_load(plugin_dir))

@@ -12,13 +12,15 @@ from __future__ import annotations
 
 import importlib.abc
 import importlib.util
+import inspect
 import logging
 import sys
 import unicodedata
 from importlib.machinery import ModuleSpec
 from types import ModuleType
-from typing import Dict, Optional
+from typing import Dict, Optional, Type
 
+from src.plugins.api import BasePlugin
 from src.plugins.naming import module_name
 from src.plugins.paths import PluginLocation
 
@@ -134,3 +136,29 @@ def import_plugin(location: PluginLocation, sources: Dict[str, bytes]) -> Module
         _remove_modules(name)
         logger.debug("Importing plugin %s failed", location.name, exc_info=True)
         raise PluginLoadError(f"import failed: {short_reason(exc)}") from None
+
+
+def find_plugin_class(module: ModuleType) -> Type[BasePlugin]:
+    """The one BasePlugin subclass a plugin module defines (in the module
+    itself or, for a package, one of its submodules). Raises
+    PluginLoadError if there is none, more than one, or it is abstract."""
+    name = module.__name__
+    found = []
+    for value in vars(module).values():
+        if (
+            isinstance(value, type)
+            and issubclass(value, BasePlugin)
+            and value is not BasePlugin
+            and (value.__module__ == name or value.__module__.startswith(name + "."))
+            and value not in found
+        ):
+            found.append(value)
+    if not found:
+        raise PluginLoadError("the plugin defines no BasePlugin subclass")
+    if len(found) > 1:
+        names = ", ".join(sorted(cls.__name__ for cls in found))[:120]
+        raise PluginLoadError(f"the plugin defines more than one BasePlugin subclass ({names})")
+    plugin_class = found[0]
+    if inspect.isabstract(plugin_class):
+        raise PluginLoadError(f"{plugin_class.__name__} does not implement process_packet")
+    return plugin_class
