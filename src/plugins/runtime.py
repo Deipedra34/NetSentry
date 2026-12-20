@@ -7,7 +7,7 @@ it raised) and every event it emitted or dropped. The numbers feed
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 
 class PluginStats:
@@ -43,3 +43,39 @@ class PluginStats:
             "events_suppressed": self.events_suppressed,
             "avg_ms_per_packet": round(self.avg_ms, 4),
         }
+
+
+# the time budget is judged over windows of at least this many calls, so a
+# few slow calls (a cold cache, a big packet) never disable a plugin
+BUDGET_WINDOW_CALLS = 1000
+
+
+class TimeBudget:
+    """Disables a plugin that is too slow on average. Calls are summed in
+    windows of BUDGET_WINDOW_CALLS; when a window's average exceeds
+    max_avg_ms the budget is exceeded for good (the plugin is disabled for
+    the run). It catches slowness only: a call that never returns can't be
+    interrupted in Python and stalls packet processing."""
+
+    def __init__(self, max_avg_ms: float, window_calls: int = BUDGET_WINDOW_CALLS) -> None:
+        self.max_avg_ms = max_avg_ms
+        self.window_calls = window_calls
+        self._calls = 0
+        self._seconds = 0.0
+
+    def record(self, seconds: float) -> Optional[str]:
+        """Adds one call; returns the reason the plugin must be disabled
+        when this call completes a window that is over budget, else None."""
+        self._calls += 1
+        self._seconds += seconds
+        if self._calls < self.window_calls:
+            return None
+        average = self._seconds * 1000.0 / self._calls
+        calls = self._calls
+        self._calls, self._seconds = 0, 0.0
+        if average > self.max_avg_ms:
+            return (
+                f"too slow: {average:.3f} ms per packet on average over {calls} calls "
+                f"(max_avg_ms_per_packet is {self.max_avg_ms:g})"
+            )
+        return None
