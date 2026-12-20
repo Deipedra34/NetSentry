@@ -763,6 +763,29 @@ class LiveStreamConfig:
 
 
 @dataclass
+class PluginsConfig:
+    """Custom detector plugins -- see src/plugins/, docs/plugins.md and
+    docs/plugin-design.md. Disabled by default: nothing is ever imported
+    unless enabled is on and the plugin is named in load. Plugins are
+    trusted code running with NetSentry's own privileges, not sandboxed.
+    load stays the list of mappings from config.yaml; parse_plugin_entries()
+    turns it into PluginEntryConfig objects at startup, skipping (and
+    reporting) any invalid one."""
+
+    enabled: bool = False
+    # the only place plugins are loaded from; it must be writable only by
+    # the administrator (checked on POSIX at startup)
+    directory: str = "plugins/"
+    # refuse every plugin in load that has no sha256 pin
+    require_hash: bool = False
+    # events one plugin may raise per second; the excess is dropped
+    max_events_per_second: int = 50
+    # one event per plugin, event type and source within this many seconds
+    default_cooldown_seconds: int = 60
+    load: List[Dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
 class Config:
     """Top-level NetSentry configuration."""
 
@@ -801,6 +824,7 @@ class Config:
     geoip: GeoIPConfig = field(default_factory=GeoIPConfig)
     reports: ReportsConfig = field(default_factory=ReportsConfig)
     siem: SiemConfig = field(default_factory=SiemConfig)
+    plugins: PluginsConfig = field(default_factory=PluginsConfig)
 
 
 def _merge_dataclass(instance: Any, overrides: Dict[str, Any]) -> Any:

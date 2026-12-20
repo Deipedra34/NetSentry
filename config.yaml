@@ -587,6 +587,39 @@ live_stream:
   replay_on_connect: 25 # recent events a newly opened dashboard shows first
   session_recheck_seconds: 30 # how often an open stream re-checks the login session
 
+# Custom detector plugins: your own detectors as small Python files in
+# `directory`, whose events go through the same pipeline as the built-in
+# ones (database, dashboard, SIEM, reports). Off by default. Plugins are
+# trusted code: they run inside NetSentry with its full privileges (often
+# root, for packet capture) and are NOT sandboxed. Only plugins named in
+# `load` are ever imported; pin each one to its SHA-256 (--plugins-hash
+# NAME prints it) and keep `directory` writable only by the administrator.
+# See README.md "Plugins" and docs/plugins.md.
+plugins:
+  enabled: false
+  directory: plugins/ # the only place plugins are loaded from
+  require_hash: false # true: refuse every plugin without a sha256 pin
+  max_events_per_second: 50 # per plugin; the excess is dropped and counted
+  default_cooldown_seconds: 60 # one event per plugin, event type and source in this window
+  load: []
+
+# Example: one pinned plugin with its own settings. Its events are not
+# critical (no notifications, PCAP export or threat intel) and never
+# reach auto-block unless the two opt-ins below say so.
+# plugins:
+#   enabled: true
+#   require_hash: true
+#   load:
+#     - name: telnet_watch
+#       sha256: "<output of: python main.py --plugins-hash telnet_watch>"
+#       config:
+#         ports: [23, 2323]
+#       treat_as_critical: false # true: notifications, PCAP export, threat intel, SIEM severity
+#       allow_auto_block: false # true: events may reach auto_block (its never-block rules still apply)
+#       max_avg_ms_per_packet: 1.0 # disabled for the run if slower on average over 1000+ calls
+#       max_errors: 10 # disabled for the run after more errors than this...
+#       error_window_seconds: 300 # ...within this many seconds
+
 # Manual blocking from the dashboard's Blocked IPs page (/blocks) and the
 # CLI (--block, --unblock): block or unblock IPs and CIDR ranges by hand,
 # change how long a block lasts, and review the block history and an audit
