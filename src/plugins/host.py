@@ -28,6 +28,7 @@ from src.database import Event
 from src.plugins import registry
 from src.plugins.api import AddressHelpers, BasePlugin, PacketView, PluginContext, PluginState
 from src.plugins.hashing import plugin_hash, read_sources, verify_pin
+from src.plugins.limits import EventRateLimiter
 from src.plugins.loader import PluginLoadError, find_plugin_class, import_plugin, short_reason
 from src.plugins.naming import PluginRefused
 from src.plugins.paths import check_permissions, locate_plugin, resolve_directory
@@ -94,6 +95,7 @@ class PluginRecord:
     breaker: Optional[CircuitBreaker] = None
     has_tick: bool = False
     last_warning: Optional[float] = None
+    rate_limiter: Optional[EventRateLimiter] = None
 
     @property
     def name(self) -> str:
@@ -203,6 +205,7 @@ class PluginHost:
         record.budget = TimeBudget(entry.max_avg_ms_per_packet)
         record.breaker = CircuitBreaker(entry.max_errors, entry.error_window_seconds)
         record.has_tick = type(plugin).on_tick is not BasePlugin.on_tick
+        record.rate_limiter = EventRateLimiter(self.settings.max_events_per_second)
         record.status, record.reason = ACTIVE, ""
         self._active = self.active
 
@@ -317,7 +320,16 @@ class PluginHost:
         return events
 
     def _accept(self, record: PluginRecord, checked: CheckedEvent, timestamp: float) -> Optional[Event]:
-        """The Event for a valid plugin event."""
+        """The Event for a valid plugin event, or None if the engine's limits
+        hold it back."""
+        if record.rate_limiter is not None and not record.rate_limiter.allow(self._clock()):
+            record.stats.events_dropped += 1
+            self._warn(
+                record,
+                f"more than {self.settings.max_events_per_second} events per second "
+                "(plugins.max_events_per_second); the excess is dropped",
+            )
+            return None
         details = checked.details
         if checked.destination_ip is not None:
             details += f" [to {addresses.format_endpoint(checked.destination_ip, checked.destination_port)}]"

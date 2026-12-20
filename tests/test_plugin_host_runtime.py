@@ -159,7 +159,7 @@ def test_too_many_events_in_one_call_are_cut(plugin_dir: Path) -> None:
         def process_packet(self, packet):
             while True:
                 yield PluginEvent("hit", packet.src_ip, "flood")
-    """)
+    """, max_events_per_second=1000)
     assert len(host.process_packet(packet())) == MAX_EVENTS_PER_CALL
     assert host.record("abc").stats.events_dropped == 1
 
