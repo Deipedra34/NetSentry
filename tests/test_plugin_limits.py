@@ -103,3 +103,18 @@ def test_ipv6_sources_share_a_cooldown_per_prefix(plugin_dir: Path) -> None:
     # another address in the same /64: still on cooldown
     assert host.process_packet(packet(src_ip="2606:4700:1:2::99", ip_version=6)) == []
     assert len(host.process_packet(packet(src_ip="2606:4700:1:3::1", ip_version=6))) == 1
+
+
+def test_whitelisted_sources_are_exempt_from_plugin_events(plugin_dir: Path) -> None:
+    # the packet's own source isn't whitelisted, but the address the plugin
+    # names as the event's source is
+    write_plugin(plugin_dir, "abc", """
+        def process_packet(self, packet):
+            return [PluginEvent("hit", "10.1.2.3", "internal"), PluginEvent("hit", "2606:4700::1", "v6"),
+                    PluginEvent("hit", packet.src_ip, "outside")]
+    """)
+    host = make_host(plugin_dir, [{"name": "abc"}], clock=FakeClock(), whitelist=["10.0.0.0/8", "2606:4700::/32"])
+    host.load()
+    events = host.process_packet(packet())
+    assert [e.details for e in events] == ["outside"]
+    assert host.record("abc").stats.events_suppressed == 2

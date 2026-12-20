@@ -132,6 +132,7 @@ class PluginHost:
         perf_counter: Callable[[], float] = time.perf_counter,
         cwd: Optional[Path] = None,
         aggregate_prefix_length: int = addresses.DEFAULT_AGGREGATE_PREFIX_LENGTH,
+        whitelist: Optional[List[str]] = None,
     ) -> None:
         self.settings = settings
         self.records: List[PluginRecord] = [PluginRecord(entry=entry) for entry in entries]
@@ -147,6 +148,9 @@ class PluginHost:
         # built-in detectors (ipv6.aggregate_prefix_length)
         self._prefix_length = aggregate_prefix_length
         self._cooldowns = CooldownTable(settings.default_cooldown_seconds)
+        # whitelisted sources are exempt from plugin events like from
+        # everything else, whatever address the plugin names
+        self._whitelist = addresses.parse_networks(whitelist or [], "whitelist")
 
     @property
     def active(self) -> List[PluginRecord]:
@@ -327,6 +331,9 @@ class PluginHost:
     def _accept(self, record: PluginRecord, checked: CheckedEvent, timestamp: float) -> Optional[Event]:
         """The Event for a valid plugin event, or None if the engine's limits
         hold it back."""
+        if addresses.in_networks(checked.source_ip, self._whitelist):
+            record.stats.events_suppressed += 1
+            return None
         now = self._clock()
         source_key = addresses.aggregation_key(checked.source_ip, self._prefix_length)
         if not self._cooldowns.allow((record.name, checked.spec.event_type, source_key), now):

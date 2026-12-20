@@ -59,12 +59,13 @@ def make_host(
     state_root: Path | None = None,
     clock: Callable[[], float] | None = None,
     perf_counter: Callable[[], float] | None = None,
+    whitelist: list | None = None,
     **settings: object,
 ) -> PluginHost:
     config = PluginsConfig(enabled=True, directory=str(directory), load=load, **settings)  # type: ignore[arg-type]
     entries, errors = parse_plugin_entries(load)
     assert errors == []
-    extra: dict = {}
+    extra: dict = {"whitelist": whitelist}
     if clock is not None:
         extra["clock"] = clock
     if perf_counter is not None:
