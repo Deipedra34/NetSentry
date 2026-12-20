@@ -818,6 +818,7 @@ def create_app(  # nosec B107
     bind_host: Optional[str] = None,
     siem_status: Optional[Callable[[], Dict[str, Any]]] = None,
     live_stream_config: Optional[LiveStreamConfig] = None,
+    plugin_host: Optional[Any] = None,
 ) -> Flask:
     """Builds the Flask app. refresh_interval just gets passed through to the
     template so the JS knows how often to poll. username/password enable
@@ -849,6 +850,10 @@ def create_app(  # nosec B107
     None) sets up /api/stream, the live event stream. Its LiveStream is
     app.config["NETSENTRY_LIVE_STREAM"]; call its shutdown() when the
     server stops.
+
+    plugin_host is the capture's PluginHost (src/plugins/host.py) when
+    plugins are enabled; /api/plugins reports on it. Without one (plugins
+    off, or --web-only) plugins are reported as not running.
     """
     app = Flask(__name__)
     app.config["NETSENTRY_DB"] = database
@@ -1070,6 +1075,24 @@ def create_app(  # nosec B107
         except Exception:  # noqa: BLE001 - a broken status must not take the dashboard down
             app.logger.exception("Failed to read the SIEM forwarding status")
             return jsonify({"error": "SIEM status unavailable, see the NetSentry log"}), 500
+
+    @app.route("/api/plugins")
+    @login_required
+    def api_plugins() -> Any:
+        """Read-only plugin status: per configured plugin its name, version,
+        description, author, status (active, disabled, failed, refused),
+        the reason in plain text, whether it is hash-pinned, the first 12
+        characters of its hash, events emitted and dropped, errors and
+        average milliseconds per packet. Never paths, tracebacks or plugin
+        settings. There is deliberately no endpoint that loads, enables or
+        installs a plugin."""
+        if plugin_host is None:
+            return jsonify({"enabled": False, "plugins": []})
+        try:
+            return jsonify({"enabled": True, "plugins": plugin_host.status()})
+        except Exception:  # noqa: BLE001 - a broken status must not take the dashboard down
+            app.logger.exception("Failed to read the plugin status")
+            return jsonify({"error": "plugin status unavailable, see the NetSentry log"}), 500
 
     # deliberately public, even with auth.enabled: it reveals nothing but
     # "the dashboard is up", and the Docker HEALTHCHECK (and other uptime
