@@ -7,6 +7,75 @@ dates; the entries are taken from the commit history of each tag.
 
 ## [Unreleased]
 
+## [3.6.0] - 2026-12-20
+
+### Added
+
+- A plugin system for custom detectors, off by default. A plugin is a
+  Python file or package in `plugins.directory` that subclasses
+  `BasePlugin` from `src/plugins/api.py`, receives every packet as an
+  immutable `PacketView` (headers and parsed fields only, built once per
+  packet and shared) and returns `PluginEvent`s. Its events are stored as
+  `plugin_<name>_<type>` and appear on the dashboard, charts, live stream,
+  reports and SIEM output with the type's label and a palette colour.
+- The new `plugins` section of `config.yaml`: `enabled`, `directory`,
+  `require_hash`, `max_events_per_second`, `default_cooldown_seconds` and a
+  `load` list. Each entry has its own `config` mapping, a `sha256` pin,
+  the `treat_as_critical` and `allow_auto_block` opt-ins and circuit
+  breaker limits. Invalid entries are skipped with a clear error and unsafe
+  values are clamped.
+- Loading checks: plugin names, paths that stay inside the plugin
+  directory with no symlinks, size limits, and on POSIX systems ownership
+  and group/world-write checks. SHA-256 pins are compared in constant time,
+  and the verified bytes are what gets imported, under a unique module name,
+  without touching `sys.path`.
+- Event validation and sanitizing: declared types only, `ipaddress`
+  parsing, control characters removed, details capped at 500 characters,
+  off-scale severities replaced by the declared default.
+- Runtime guards per plugin: exceptions isolated and logged with rate
+  limits, a time budget over windows of 1,000 calls, a circuit breaker on
+  errors, at most 100 events per call, a rate limit, cooldowns keyed per
+  plugin, type and source, and the whitelist.
+- A per-plugin state store in `data/plugins/<name>/state.json`, capped at
+  256 KiB and written atomically after `teardown()`.
+- `GET /api/plugins` (read-only status, no paths or settings) and a
+  **Plugins** panel on the dashboard, with an admin-only, CSRF-protected,
+  audit-logged action to disable a running plugin for the current run.
+- `--list-plugins`, `--plugins-hash NAME`, `--check-plugins` and
+  `--new-plugin NAME`.
+- `src/plugin_testing.py` with `make_packet()` and `run_plugin()` for
+  testing plugins without Scapy or real traffic.
+- Two tested example plugins in `examples/plugins/`: `telnet_watch`
+  (configurable ports) and `rare_port_watch` (an allowlist, and seen
+  pairs kept in its state file with a size cap).
+- `docs/plugin-design.md` (threat model, loading, event flow, isolation,
+  limitations) and `docs/plugins.md` (writing, testing and debugging
+  plugins), a README "Plugins" section, and Docker notes for mounting
+  plugins read-only.
+
+### Changed
+
+- Plugin events are not critical unless their `load` entry sets
+  `treat_as_critical: true`: only then do they get notifications, PCAP
+  export, threat intelligence lookups and their own severity in SIEM
+  output. They reach automatic blocking only with `allow_auto_block: true`,
+  and the never-block rules still apply.
+- `Event` carries an optional in-memory severity. It is used by
+  notifications, SIEM output and auto-block for critical plugin events and
+  is not stored in the database.
+- `plugins/` (except its README) and `data/plugins/` are ignored by git
+  and left out of Docker builds, so local plugins are never committed or
+  baked into the image.
+
+### Known limitations
+
+- A plugin call that never returns cannot be interrupted; the time budget
+  catches slowness, not hangs.
+- On Windows the ownership and permission checks are skipped.
+- `on_tick` is driven by packet arrival and pauses while no packets
+  arrive.
+- The desktop app does not load plugins.
+
 ## [3.5.0] - 2026-12-16
 
 ### Added
@@ -356,7 +425,8 @@ dates; the entries are taken from the commit history of each tag.
   ARP spoofing, SYN flood and traffic anomaly detectors, SQLite event
   storage, the web dashboard, and a native desktop app launcher.
 
-[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.5.0...HEAD
+[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.6.0...HEAD
+[3.6.0]: https://github.com/Deipedra34/NetSentry/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/Deipedra34/NetSentry/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/Deipedra34/NetSentry/compare/v3.3.0...v3.4.0
 [3.3.0]: https://github.com/Deipedra34/NetSentry/compare/v3.2.0...v3.3.0
