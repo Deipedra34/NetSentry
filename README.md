@@ -51,6 +51,9 @@ dashboard. It can also be forwarded to Splunk, Elastic, Wazuh, Graylog or any
 syslog collector as RFC 5424 syslog, CEF or JSON (see
 [SIEM and Syslog Forwarding](#siem-and-syslog-forwarding)).
 
+You can add detectors of your own as small Python plugins, off by default
+(see [Plugins](#plugins)).
+
 ---
 
 ## Architecture
@@ -647,6 +650,10 @@ python main.py --help
 --audit-log             Show the block management audit log (with --limit N, default 50)
 --siem-test             Send a synthetic test event to every SIEM destination and exit (no capture)
 --notify-test           Send a test notification to every enabled channel and exit (no capture)
+--list-plugins          List configured plugins and unlisted plugin files, without importing any
+--plugins-hash NAME     Print a plugin's SHA-256 pin for config.yaml
+--check-plugins         Load every configured plugin, run its self-test and synthetic packets, and exit
+--new-plugin NAME       Write a plugin skeleton to plugins.directory (never overwrites)
 ```
 
 ### Dashboard preview
@@ -3270,6 +3277,109 @@ for a while on your own network, then:
   Uploads that don't pass the monitored interface (another network path,
   or a VPN tunnel whose outer packets go to a single VPN server) are
   invisible or show up as traffic to the VPN server.
+
+---
+
+## Plugins
+
+Plugins let you add detectors of your own without changing NetSentry. A
+plugin is a small Python file (or a folder of them) that receives every
+captured packet as a read-only view and returns events. Those events go
+everywhere built-in events go: the database, the dashboard, charts and
+live stream, reports and SIEM destinations. Plugins are **off by
+default**, and with `plugins.enabled: false` no plugin code is imported at
+all.
+
+### Quick start
+
+1. `python main.py --new-plugin port_watch` writes a skeleton to
+   `plugins/port_watch.py`. It never overwrites an existing file. Or
+   copy one of the tested examples from
+   [examples/plugins/](examples/plugins/): `telnet_watch` or
+   `rare_port_watch`.
+2. Edit its `process_packet()`.
+3. In `config.yaml`, set `plugins.enabled: true` and add
+   `- name: port_watch` (with its own `config:` settings) under
+   `plugins.load`. Only listed plugins are ever loaded.
+4. Run `python main.py --check-plugins`. It loads the plugin with every
+   startup check, runs its self-test and synthetic packets, and prints
+   PASS or FAIL.
+5. Run `python main.py --plugins-hash port_watch`, put the printed
+   `sha256:` in its `load` entry, and restart NetSentry.
+
+### Trust model
+
+**A plugin is trusted code with NetSentry's full privileges.** It runs
+inside NetSentry's process, usually as root or Administrator, because
+packet capture needs it. It is **not sandboxed**: it could read your
+database, change your firewall or send data anywhere.
+
+- Load only plugins you have read, from people you trust.
+- Pin each one to its SHA-256 hash, so a changed file is refused. Turn on
+  `plugins.require_hash: true` to refuse unpinned plugins altogether.
+- NetSentry imports exactly the bytes it hashed.
+
+Before loading a plugin, NetSentry checks:
+
+- its name;
+- that its path stays inside the plugin directory, with no symlinks;
+- on Linux and macOS, the ownership and permissions of the file and its
+  directory.
+
+It logs a privilege warning at startup whenever plugins are loaded.
+
+### What the plugin API does not allow
+
+The API gives a plugin a packet view, its own settings, a logger, a
+clock, address helpers and a small state file. It does not give access to
+the database, the configuration, notifications, the firewall, the
+dashboard or raw packet payloads. A plugin also:
+
+- can only report event types it declared. They are stored as
+  `plugin_<name>_<type>`, so they can never pass as built-in events.
+- has its event addresses, details and severities validated and
+  sanitized by NetSentry before anything sees them.
+- passes through NetSentry's whitelist, cooldowns and a per-plugin rate
+  limit.
+- can't raise its own importance. Plugin events get no notifications,
+  PCAP export or threat intel lookups unless its `load` entry sets
+  `treat_as_critical: true`. They never reach automatic blocking unless
+  it sets `allow_auto_block: true`, and the never-block rules apply
+  either way.
+- can't be loaded, uploaded or edited from the dashboard. The Plugins
+  panel and `/api/plugins` only show status, and the panel's one action
+  lets an admin disable a running plugin for the current run.
+
+Because plugins are trusted code, a plugin that imports NetSentry's
+modules directly can still reach anything. The API limits what plugins
+are handed, not what they can do.
+
+### The circuit breaker
+
+Every call into a plugin is timed and wrapped, so an exception never
+crashes NetSentry. A plugin is disabled for the rest of the run, with the
+reason logged and shown on the dashboard, when either of these happens:
+
+- it raises more than `max_errors` exceptions (default 10) within
+  `error_window_seconds` (default 300);
+- it is slower than `max_avg_ms_per_packet` (default 1.0 ms) on average
+  over windows of 1,000 calls.
+
+What it can't catch is a call that never returns: Python can't interrupt
+it, so a hung plugin stalls packet processing.
+
+### Platform notes
+
+- On Windows the ownership and permission checks are skipped, because
+  POSIX mode bits don't describe Windows ACLs. Protect the plugin
+  directory with NTFS permissions yourself.
+- The desktop app doesn't load plugins. Only `main.py` does.
+- In Docker, plugins are never part of the image: mount them read-only
+  (see `docker-compose.yml`).
+
+**More:** [docs/plugins.md](docs/plugins.md) covers writing, testing and
+debugging plugins. [docs/plugin-design.md](docs/plugin-design.md) covers
+the threat model and design.
 
 ---
 
