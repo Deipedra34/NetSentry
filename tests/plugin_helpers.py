@@ -5,11 +5,12 @@ from __future__ import annotations
 import sys
 import textwrap
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 import pytest
 
 from src.config import PluginsConfig, parse_plugin_entries
+from src.packet_info import PacketInfo
 from src.plugins import registry
 from src.plugins.host import PluginHost
 
@@ -39,11 +40,46 @@ def write_plugin(directory: Path, name: str, body: str = "", source: str = "") -
     return path
 
 
-def make_host(directory: Path, load: list, state_root: Path | None = None, **settings: object) -> PluginHost:
+class FakeClock:
+    """A clock tests move by hand."""
+
+    def __init__(self, start: float = 1000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def make_host(
+    directory: Path,
+    load: list,
+    state_root: Path | None = None,
+    clock: Callable[[], float] | None = None,
+    perf_counter: Callable[[], float] | None = None,
+    **settings: object,
+) -> PluginHost:
     config = PluginsConfig(enabled=True, directory=str(directory), load=load, **settings)  # type: ignore[arg-type]
     entries, errors = parse_plugin_entries(load)
     assert errors == []
-    return PluginHost(config, entries, state_root=state_root, cwd=directory.parent)
+    extra: dict = {}
+    if clock is not None:
+        extra["clock"] = clock
+    if perf_counter is not None:
+        extra["perf_counter"] = perf_counter
+    return PluginHost(config, entries, state_root=state_root, cwd=directory.parent, **extra)
+
+
+def packet(**fields: object) -> PacketInfo:
+    """A synthetic TCP SYN packet."""
+    values: dict = {
+        "timestamp": 1_700_000_000.0, "src_ip": "203.0.113.5", "dst_ip": "192.0.2.10", "protocol": "TCP",
+        "src_port": 40000, "dst_port": 23, "tcp_flags": "S", "length": 60, "ip_version": 4,
+    }
+    values.update(fields)
+    return PacketInfo(**values)
 
 
 @pytest.fixture

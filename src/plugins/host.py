@@ -18,19 +18,29 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from src import addresses
 from src.config import PluginEntryConfig, PluginsConfig
+from src.database import Event
 from src.plugins import registry
-from src.plugins.api import AddressHelpers, BasePlugin, PluginContext, PluginState
+from src.plugins.api import AddressHelpers, BasePlugin, PacketView, PluginContext, PluginState
 from src.plugins.hashing import plugin_hash, read_sources, verify_pin
 from src.plugins.loader import PluginLoadError, find_plugin_class, import_plugin, short_reason
 from src.plugins.naming import PluginRefused
 from src.plugins.paths import check_permissions, locate_plugin, resolve_directory
-from src.plugins.runtime import PluginStats
-from src.plugins.validation import EventTypeSpec, validate_event_types, validate_info
+from src.plugins.runtime import CircuitBreaker, PluginStats, TimeBudget
+from src.plugins.validation import (
+    CheckedEvent,
+    EventTypeSpec,
+    InvalidEvent,
+    check_event,
+    validate_event_types,
+    validate_info,
+)
+from src.utils import to_datetime
 
 logger = logging.getLogger("netsentry.plugins")
 
@@ -42,6 +52,11 @@ REFUSED = "refused"
 # where plugin state stores live, data/plugins/<name>/ (inside the data/
 # volume in Docker)
 DEFAULT_STATE_ROOT = Path("data") / "plugins"
+# events one call may return; the rest are dropped and counted
+MAX_EVENTS_PER_CALL = 100
+# seconds between on_tick calls, and between warnings about one plugin
+TICK_INTERVAL = 1.0
+WARNING_INTERVAL = 60.0
 
 ADDRESS_HELPERS = AddressHelpers(
     parse=addresses.parse_address,
@@ -75,6 +90,10 @@ class PluginRecord:
     specs: Dict[str, EventTypeSpec] = field(default_factory=dict)
     state: Optional[PluginState] = None
     stats: PluginStats = field(default_factory=PluginStats)
+    budget: Optional[TimeBudget] = None
+    breaker: Optional[CircuitBreaker] = None
+    has_tick: bool = False
+    last_warning: Optional[float] = None
 
     @property
     def name(self) -> str:
@@ -118,6 +137,9 @@ class PluginHost:
         self._perf_counter = perf_counter
         self._cwd = cwd
         self._lock = threading.Lock()
+        # the active records, rebuilt when a status changes: read on every packet
+        self._active: List[PluginRecord] = []
+        self._last_tick: Optional[float] = None
 
     @property
     def active(self) -> List[PluginRecord]:
@@ -178,7 +200,11 @@ class PluginHost:
             record.status, record.reason = FAILED, f"setup failed: {short_reason(exc)}"
             return
         record.plugin = plugin
+        record.budget = TimeBudget(entry.max_avg_ms_per_packet)
+        record.breaker = CircuitBreaker(entry.max_errors, entry.error_window_seconds)
+        record.has_tick = type(plugin).on_tick is not BasePlugin.on_tick
         record.status, record.reason = ACTIVE, ""
+        self._active = self.active
 
     def _context(self, record: PluginRecord) -> PluginContext:
         """Exactly what the API promises, and nothing that leads back to
@@ -216,3 +242,149 @@ class PluginHost:
                     )
             else:
                 logger.error("Plugin %s %s: %s", record.name, record.status, record.reason)
+
+    # --- running -----------------------------------------------------------
+
+    def process_packet(self, packet: Any) -> List[Event]:
+        """Runs one packet past every active plugin; returns their accepted
+        events as Events. The packet is turned into one PacketView that
+        every plugin shares."""
+        active = self._active
+        if not active:
+            return []
+        view = PacketView.from_packet(packet)
+        events: List[Event] = []
+        for record in active:
+            if record.status == ACTIVE:
+                events.extend(self._run(record, "process_packet", view, view.timestamp))
+        return events
+
+    def maybe_tick(self, now: float) -> List[Event]:
+        """Calls on_tick(now) on the active plugins that define it, at most
+        once per TICK_INTERVAL (monotonic) seconds; now is the latest
+        packet's timestamp. Returns their events."""
+        if not self._active:
+            return []
+        current = self._clock()
+        if self._last_tick is not None and current - self._last_tick < TICK_INTERVAL:
+            return []
+        self._last_tick = current
+        events: List[Event] = []
+        for record in self._active:
+            if record.status == ACTIVE and record.has_tick:
+                events.extend(self._run(record, "on_tick", now, now))
+        return events
+
+    def _run(self, record: PluginRecord, hook: str, argument: Any, timestamp: float) -> List[Event]:
+        """One call into a plugin, timed and isolated: whatever it raises is
+        counted, never passed on (only KeyboardInterrupt is)."""
+        plugin = record.plugin
+        assert plugin is not None  # nosec B101 - only active records get here
+        returned: List[Any] = []
+        start = self._perf_counter()
+        try:
+            result = getattr(plugin, hook)(argument)
+            if result is not None:
+                returned = list(islice(result, MAX_EVENTS_PER_CALL + 1))
+        except KeyboardInterrupt:
+            raise
+        except BaseException as exc:  # noqa: BLE001 - one plugin must never break packet processing
+            self._error(record, f"{hook} raised {short_reason(exc)}", exc)
+            return []
+        finally:
+            if hook == "process_packet":
+                elapsed = self._perf_counter() - start
+                record.stats.record_call(elapsed)
+                assert record.budget is not None  # nosec B101 - set with the plugin
+                reason = record.budget.record(elapsed)
+                if reason:
+                    self.disable(record.name, reason)
+        if len(returned) > MAX_EVENTS_PER_CALL:
+            returned = returned[:MAX_EVENTS_PER_CALL]
+            record.stats.events_dropped += 1
+            self._warn(record, f"{hook} returned more than {MAX_EVENTS_PER_CALL} events; the rest were dropped")
+        events = []
+        for item in returned:
+            try:
+                checked = check_event(item, record.specs)
+            except InvalidEvent as exc:
+                record.stats.events_dropped += 1
+                self._error(record, f"invalid event dropped: {exc}")
+                continue
+            event = self._accept(record, checked, timestamp)
+            if event is not None:
+                events.append(event)
+        return events
+
+    def _accept(self, record: PluginRecord, checked: CheckedEvent, timestamp: float) -> Optional[Event]:
+        """The Event for a valid plugin event."""
+        details = checked.details
+        if checked.destination_ip is not None:
+            details += f" [to {addresses.format_endpoint(checked.destination_ip, checked.destination_port)}]"
+        elif checked.destination_port is not None:
+            details += f" [to port {checked.destination_port}]"
+        record.stats.events_emitted += 1
+        return Event(
+            event_type=checked.spec.event_type,
+            source_ip=checked.source_ip,
+            details=details,
+            timestamp=to_datetime(timestamp),
+            destination_ip=checked.destination_ip,
+            severity=checked.severity,
+        )
+
+    def _warn(self, record: PluginRecord, message: str) -> None:
+        """A one-line warning about a plugin, at most once per
+        WARNING_INTERVAL seconds per plugin."""
+        now = self._clock()
+        if record.last_warning is None or now - record.last_warning >= WARNING_INTERVAL:
+            record.last_warning = now
+            logger.warning("Plugin %s: %s", record.name, message)
+
+    def _error(self, record: PluginRecord, message: str, exc: Optional[BaseException] = None) -> None:
+        """Counts one plugin error: the traceback at debug level, a
+        rate-limited one-line warning, and the circuit breaker."""
+        record.stats.errors += 1
+        if exc is not None:
+            logger.debug("Plugin %s: %s", record.name, message, exc_info=(type(exc), exc, exc.__traceback__))
+        self._warn(record, message)
+        if record.breaker is not None:
+            reason = record.breaker.record(self._clock())
+            if reason:
+                self.disable(record.name, reason)
+
+    def disable(self, name: str, reason: str) -> bool:
+        """Stops an active plugin for the rest of the run (it never receives
+        packets again until restart). False if it wasn't active."""
+        with self._lock:
+            record = self.record(name)
+            if record is None or record.status != ACTIVE:
+                return False
+            record.status, record.reason = DISABLED, reason
+            self._active = self.active
+        logger.warning("Plugin %s disabled for the rest of this run: %s", name, reason)
+        return True
+
+    def teardown(self) -> None:
+        """Calls teardown() on every plugin that was set up and saves its
+        state. Errors are logged, never raised, so shutdown goes on."""
+        for record in self.records:
+            if record.plugin is None:
+                continue
+            try:
+                record.plugin.teardown()
+            except KeyboardInterrupt:
+                raise
+            except BaseException as exc:  # noqa: BLE001 - shutdown must go on
+                logger.warning("Plugin %s: teardown raised %s", record.name, short_reason(exc))
+                logger.debug("Plugin %s teardown traceback", record.name, exc_info=True)
+            if record.state is not None:
+                try:
+                    record.state.save()
+                except Exception:  # noqa: BLE001 - shutdown must go on
+                    logger.warning("Plugin %s: its state could not be saved", record.name, exc_info=True)
+
+    def status(self) -> List[Dict[str, Any]]:
+        """Every configured plugin's summary, for /api/plugins."""
+        with self._lock:
+            return [record.summary() for record in self.records]

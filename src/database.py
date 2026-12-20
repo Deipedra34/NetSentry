@@ -36,6 +36,10 @@ class Event:
     # in-memory only, so threat intel can look it up too; it isn't stored,
     # the details string already names it
     destination_ip: Optional[str] = None
+    # a plugin event's severity (src/plugins/), in-memory only like
+    # destination_ip; None for built-in events, whose level comes from
+    # EVENT_SEVERITY in src/notifications.py
+    severity: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """for jsonify() basically, converts to plain dict"""
