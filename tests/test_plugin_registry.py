@@ -66,10 +66,10 @@ def test_default_colors_are_deterministic_palette_entries() -> None:
 
 
 def test_default_color_matches_the_documented_hash() -> None:
-    # FNV-1a over UTF-16 code units of "ab": known value computed by hand
-    value = 0x811C9DC5
-    for unit in "ab".encode("utf-16-le"):
-        value = ((value ^ unit) * 0x01000193) & 0xFFFFFFFF
+    # FNV-1a over "ab": 0x811C9DC5 ^ 0x61, * prime, ^ 0x62, * prime (mod 2**32)
+    value = ((0x811C9DC5 ^ 0x61) * 0x01000193) & 0xFFFFFFFF
+    value = ((value ^ 0x62) * 0x01000193) & 0xFFFFFFFF
+    assert value == 0x4D2505CA
     assert registry.default_color("ab") == registry.PALETTE[value % len(registry.PALETTE)]
 
 

@@ -29,12 +29,13 @@ PALETTE = (
 
 
 def default_color(event_type: str) -> str:
-    """The palette color for event_type: FNV-1a (32-bit) over its UTF-16
-    code units, modulo the palette size -- the dashboard's JavaScript
-    computes the same for types it has no color for."""
+    """The palette color for event_type: FNV-1a (32-bit) over its
+    characters' code points, modulo the palette size. Plugin types are
+    ASCII, so this equals the dashboard's JavaScript version over
+    charCodeAt() for types it has no color for."""
     value = 0x811C9DC5
-    for unit in event_type.encode("utf-16-le"):
-        value = ((value ^ unit) * 0x01000193) & 0xFFFFFFFF
+    for char in event_type:
+        value = ((value ^ ord(char)) * 0x01000193) & 0xFFFFFFFF
     return PALETTE[value % len(PALETTE)]
 
 
