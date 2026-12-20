@@ -168,6 +168,12 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Load every plugin in plugins.load as a capture would, run its selftest and some synthetic "
         "packets through it, and print PASS or FAIL for each (exit code 1 if any fail).",
     )
+    plugins_group.add_argument(
+        "--new-plugin",
+        metavar="NAME",
+        help="Create a plugin skeleton NAME.py in the plugin directory (never overwrites) and print "
+        "the config.yaml lines that enable it.",
+    )
     report_group = parser.add_argument_group(
         "reports", "Write a PDF summary report from the database and exit (no packet capture)."
     )
@@ -686,6 +692,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         from src.plugins import cli as plugin_cli
 
         return plugin_cli.check_plugins(config)
+
+    if args.new_plugin:
+        from src.plugins import cli as plugin_cli
+
+        return plugin_cli.new_plugin(config, args.new_plugin)
 
     if args.notify_test:
         return run_notify_test(config)

@@ -169,3 +169,41 @@ def check_plugins(config: Config, out: Optional[IO[str]] = None) -> int:
     host.teardown()
     registry.clear()
     return 1 if failed else 0
+
+
+def new_plugin(config: Config, name: str, out: Optional[IO[str]] = None) -> int:
+    """--new-plugin NAME: writes a plugin skeleton to the plugin directory
+    (creating the directory, writable only by its owner, if it's missing)
+    and prints the config.yaml lines that enable it. Never overwrites."""
+    from src.plugins.naming import validate_name
+    from src.plugins.template import render
+
+    out = out or sys.stdout
+    try:
+        validate_name(name)
+    except PluginRefused as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    folder = Path(config.plugins.directory)
+    try:
+        folder.mkdir(mode=0o755, parents=True, exist_ok=True)
+        directory = resolve_directory(folder)
+    except (OSError, PluginRefused) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    path = directory / f"{name}.py"
+    if os.path.lexists(path) or os.path.lexists(directory / name):
+        print(f"Error: {directory.name}/{name}.py or {directory.name}/{name}/ already exists; "
+              "not overwriting it", file=sys.stderr)
+        return 1
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except OSError as exc:
+        print(f"Error: could not create {directory.name}/{name}.py: {exc.strerror}", file=sys.stderr)
+        return 1
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(render(name))
+    print(f"Created {directory.name}/{name}.py. Edit it, then run: python main.py --check-plugins", file=out)
+    print("To enable it, add to config.yaml (pin it with --plugins-hash once it's done):", file=out)
+    print(f"plugins:\n  enabled: true\n  load:\n    - name: {name}\n      config:\n        ports: [23]", file=out)
+    return 0

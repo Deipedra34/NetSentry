@@ -187,3 +187,60 @@ def test_main_runs_check_plugins(plugin_dir: Path) -> None:
             patch("main.setup_logging"), patch("main.NetworkSniffer") as sniffer:
         assert main.main(["--check-plugins"]) == 0
     sniffer.assert_not_called()
+
+
+def test_new_plugin_writes_a_skeleton_that_passes_the_checks(plugin_dir: Path) -> None:
+    config = _config(plugin_dir, [{"name": "my_watch"}])
+    code, text = _run(cli.new_plugin, config, "my_watch")
+    assert code == 0
+    path = plugin_dir / "my_watch.py"
+    source = path.read_text()
+    assert "class MyWatch(BasePlugin):" in source and "def selftest(self):" in source
+    assert "    - name: my_watch" in text
+    import os
+
+    if os.name != "nt":
+        assert path.stat().st_mode & 0o022 == 0
+    code, text = _run(cli.check_plugins, config)
+    assert code == 0, text
+    assert "[PASS] my_watch 0.1.0" in text and "0 synthetic event(s)" in text  # never reports anything
+
+
+def test_new_plugin_never_overwrites(plugin_dir: Path, capsys) -> None:
+    (plugin_dir / "my_watch.py").write_text("# mine\n")
+    assert cli.new_plugin(_config(plugin_dir, []), "my_watch", out=io.StringIO()) == 1
+    assert "already exists" in capsys.readouterr().err
+    assert (plugin_dir / "my_watch.py").read_text() == "# mine\n"
+    (plugin_dir / "pkg_watch").mkdir()
+    assert cli.new_plugin(_config(plugin_dir, []), "pkg_watch", out=io.StringIO()) == 1
+
+
+def test_new_plugin_validates_the_name(plugin_dir: Path, capsys) -> None:
+    for bad in ("../evil", "Bad", "ab", "con"):
+        assert cli.new_plugin(_config(plugin_dir, []), bad, out=io.StringIO()) == 1
+    assert "invalid plugin name" in capsys.readouterr().err
+    assert list(plugin_dir.iterdir()) == []
+
+
+def test_new_plugin_creates_a_private_directory(tmp_path: Path, monkeypatch) -> None:
+    import os
+
+    monkeypatch.chdir(tmp_path)
+    config = _config(tmp_path / "plugins", [])
+    assert cli.new_plugin(config, "my_watch", out=io.StringIO()) == 0
+    assert (tmp_path / "plugins" / "my_watch.py").exists()
+    if os.name != "nt":
+        assert (tmp_path / "plugins").stat().st_mode & 0o022 == 0
+
+
+def test_new_plugin_refuses_the_working_directory(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert cli.new_plugin(_config(Path("."), []), "my_watch", out=io.StringIO()) == 1
+    assert "working directory" in capsys.readouterr().err
+
+
+def test_main_runs_new_plugin(plugin_dir: Path) -> None:
+    with patch("main.load_config", return_value=_config(plugin_dir, [])), patch("main.setup_logging"), \
+            patch("main.NetworkSniffer") as sniffer:
+        assert main.main(["--new-plugin", "my_watch"]) == 0
+    sniffer.assert_not_called()
