@@ -140,7 +140,7 @@ def normalize_event(
     GeoIPLookup.locate, threat a ThreatIntelResult for the event's source or
     destination IP. sensor names this NetSentry instance.
     """
-    severity = event_severity(event.event_type)
+    severity = event_severity(event.event_type, event.severity)
     record: Dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "timestamp": format_timestamp(event.timestamp),

@@ -3,14 +3,15 @@
 The level of an event type comes from EVENT_SEVERITY in src/notifications.py
 -- the same ranking auto_block and threat_intel's min_severity use. An event
 type that isn't listed there (ICMP_OVERSIZED, for one, or any type a future
-detector adds) is "low", so it's still forwarded rather than lost.
+detector adds) is "low", so it's still forwarded rather than lost. So is a
+plugin's event type, unless the plugin is configured as critical.
 """
 
 from __future__ import annotations
 
-from typing import Dict
+from typing import Dict, Optional
 
-from src.notifications import EVENT_SEVERITY, SEVERITY_LEVELS
+from src.notifications import SEVERITY_LEVELS, event_level
 
 # the level of any event type EVENT_SEVERITY doesn't list
 DEFAULT_SEVERITY = "low"
@@ -44,9 +45,13 @@ SYSLOG_FACILITIES: Dict[str, int] = {
 }
 
 
-def event_severity(event_type: str) -> str:
-    """The NetSentry level (low, medium, high or critical) of an event type."""
-    return EVENT_SEVERITY.get(event_type, DEFAULT_SEVERITY)
+def event_severity(event_type: str, severity: Optional[str] = None) -> str:
+    """The NetSentry level (low, medium, high or critical) of an event.
+    severity is a plugin event's own level (Event.severity); it only
+    counts for plugins configured with treat_as_critical, whose events are
+    otherwise "low" like other non-critical types (event_level in
+    src/notifications.py)."""
+    return event_level(event_type, severity)
 
 
 def meets_min_severity(severity: str, min_severity: str) -> bool:

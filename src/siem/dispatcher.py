@@ -199,7 +199,7 @@ class SiemForwarder:
     ) -> None:
         """Queues event for every destination whose min_severity it meets.
         Returns at once; delivery happens on the senders' threads."""
-        severity = event_severity(event.event_type)
+        severity = event_severity(event.event_type, event.severity)
         targets = [
             d.sender
             for d in self.destinations
