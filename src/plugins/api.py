@@ -13,15 +13,20 @@ not a sandbox (docs/plugin-design.md).
 
 from __future__ import annotations
 
+import logging
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, fields
 from datetime import datetime
 from operator import attrgetter
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Optional, Tuple
 
 __all__ = [
     "API_VERSION",
     "SEVERITIES",
+    "AddressHelpers",
+    "BasePlugin",
     "PacketView",
+    "PluginContext",
     "PluginEvent",
     "PluginInfo",
 ]
@@ -175,3 +180,89 @@ _SLOT_SETTERS: Tuple[Any, ...] = tuple(getattr(PacketView, name).__set__ for nam
 _SEQUENCE_INDEXES: Tuple[int, ...] = tuple(
     index for index, (name, _) in enumerate(_VIEW_DEFAULTS) if name in ("ipv6_extension_headers", "ra_prefixes")
 )
+
+
+@dataclass(frozen=True)
+class AddressHelpers:
+    """NetSentry's address functions (src/addresses.py), for plugins.
+
+    parse(value) -> an ipaddress address, or None if value isn't one
+    classify(value) -> "global", "private", "link_local", "unique_local",
+        "loopback", "multicast", "unspecified", "documentation",
+        "reserved" or "invalid"
+    is_private(value) -> True for anything that isn't a public address
+        (invalid input counts as private, failing closed)
+    aggregate(value, prefix_length=64) -> the IPv6 prefix a public IPv6
+        address counts under (an ipaddress network), None otherwise
+    """
+
+    parse: Callable[[object], Any]
+    classify: Callable[[object], str]
+    is_private: Callable[[object], bool]
+    aggregate: Callable[..., Any]
+
+
+@dataclass(frozen=True)
+class PluginContext:
+    """Everything NetSentry gives a plugin, passed once to setup().
+
+    name: the plugin's name
+    settings: a private deep copy of the plugin's own `config` mapping from
+        config.yaml -- never the rest of the configuration
+    logger: a logger named netsentry.plugin.<name>
+    monotonic: a monotonic clock in seconds, for measuring intervals
+    addresses: the address helper functions (AddressHelpers)
+
+    Nothing else is reachable from here on purpose: no configuration, no
+    database, no credentials, no engine. (Python can't stop a plugin from
+    importing things itself -- docs/plugin-design.md.)
+    """
+
+    name: str
+    settings: Dict[str, Any]
+    logger: logging.Logger
+    monotonic: Callable[[], float]
+    addresses: AddressHelpers
+
+
+class BasePlugin(ABC):
+    """The base class of every plugin. A plugin module defines exactly one
+    subclass, with an `info` class attribute and process_packet().
+
+    Lifecycle, all calls on NetSentry's packet processing thread:
+    setup(ctx) once, then process_packet(packet) for every packet and
+    on_tick(now) about once a second while packets arrive, and teardown()
+    at shutdown. selftest() is only run by --check-plugins.
+
+    Keep every call fast and non-blocking: no network access, no threads,
+    no sleeping, no unbounded memory (docs/plugins.md). An exception is
+    caught and counted; too many disable the plugin for the run.
+    """
+
+    info: PluginInfo
+
+    def setup(self, ctx: PluginContext) -> None:
+        """Called once before the first packet. The default keeps ctx as
+        self.ctx; call super().setup(ctx) when overriding."""
+        self.ctx = ctx
+
+    @abstractmethod
+    def process_packet(self, packet: PacketView) -> Optional[Iterable[PluginEvent]]:
+        """Look at one packet; return the events it causes (an iterable of
+        PluginEvent, usually empty) or None."""
+        raise NotImplementedError
+
+    def on_tick(self, now: float) -> Optional[Iterable[PluginEvent]]:
+        """Called about once a second while packets arrive; now is the
+        latest packet's timestamp (Unix epoch seconds). For time-based
+        checks, e.g. expiring state. Return events or None."""
+        return None
+
+    def teardown(self) -> None:
+        """Called once at shutdown, e.g. to save state."""
+        return None
+
+    def selftest(self) -> None:
+        """Run by --check-plugins after setup(): raise (e.g. AssertionError)
+        if the plugin isn't working. The default does nothing."""
+        return None
