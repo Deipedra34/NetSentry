@@ -36,7 +36,7 @@ from src.addresses import canonical, in_networks, is_public_address
 from src.auto_block import _parse_whitelist
 from src.config import Config
 from src.database import Database, Event, ThreatIntelResult
-from src.notifications import EVENT_SEVERITY, SEVERITY_LEVELS
+from src.notifications import EVENT_SEVERITY, SEVERITY_LEVELS, event_level, is_critical_type
 
 logger = logging.getLogger("netsentry.threat_intel")
 
@@ -142,7 +142,7 @@ class ThreatIntelLookup:
         other is still queried."""
         if not self._services:
             return None
-        if not self._meets_min_severity(event.event_type):
+        if not self._meets_min_severity(event.event_type, event.severity):
             return None
 
         current = now if now is not None else time.time()
@@ -186,9 +186,10 @@ class ThreatIntelLookup:
             return None
         return result
 
-    def _meets_min_severity(self, event_type: str) -> bool:
-        """Same ranking as AutoBlocker's min_severity gate."""
-        if event_type not in EVENT_SEVERITY:
+    def _meets_min_severity(self, event_type: str, severity: Optional[str] = None) -> bool:
+        """Same ranking as AutoBlocker's min_severity gate. Plugin events
+        only qualify when their plugin is configured as critical."""
+        if event_type not in EVENT_SEVERITY and not is_critical_type(event_type):
             return False
         min_severity = self.config.threat_intel.min_severity
         if min_severity not in SEVERITY_LEVELS:
@@ -198,7 +199,7 @@ class ThreatIntelLookup:
                 f"{SEVERITY_LEVELS}; skipping lookups",
             )
             return False
-        return SEVERITY_LEVELS.index(EVENT_SEVERITY[event_type]) >= SEVERITY_LEVELS.index(min_severity)
+        return SEVERITY_LEVELS.index(event_level(event_type, severity)) >= SEVERITY_LEVELS.index(min_severity)
 
     def _is_whitelisted(self, source_ip: str) -> bool:
         """Checked against the event's source_ip independently of the

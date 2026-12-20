@@ -25,7 +25,7 @@ from typing import Any, Deque, Dict, List, Tuple
 from src.addresses import filename_safe
 from src.config import Config
 from src.database import Event
-from src.notifications import CRITICAL_EVENT_TYPES
+from src.notifications import is_critical_type
 from src.packet_info import PacketInfo
 
 logger = logging.getLogger("netsentry.pcap_export")
@@ -49,7 +49,7 @@ class PcapExporter:
     without a raw Scapy object attached (PacketInfo.raw_packet is None --
     e.g. hand-built packets in tests) are simply not buffered. export() is
     then called once a detector raises an event; it's a no-op for anything
-    that isn't in CRITICAL_EVENT_TYPES or is still on cooldown for its
+    that isn't critical (CRITICAL_EVENT_TYPES, or a critical plugin's type) or is still on cooldown for its
     (event_type, source_ip) pair.
     """
 
@@ -87,7 +87,7 @@ class PcapExporter:
         detection engine."""
         if not self.config.pcap_export.enabled:
             return
-        if event.event_type not in CRITICAL_EVENT_TYPES:
+        if not is_critical_type(event.event_type):
             return
         if not self._should_export(event):
             return

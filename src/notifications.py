@@ -116,10 +116,45 @@ def _shown_source(source_ip: str) -> str:
     return "" if address.is_unspecified else str(address)
 
 
-def _meets_min_severity(event_type: str, min_severity: str) -> bool:
+def _plugin_type(event_type: str) -> Any:
+    """The registered plugin event type (src/plugins/registry.py), or None
+    for built-in and unknown types. The plugin package is only imported
+    for plugin type names, so nothing changes with plugins disabled."""
+    if not isinstance(event_type, str) or not event_type.startswith("plugin_"):
+        return None
+    from src.plugins import registry
+
+    return registry.lookup(event_type)
+
+
+def is_critical_type(event_type: str) -> bool:
+    """True for the built-in critical types, and for the types of plugins
+    configured with treat_as_critical: true -- plugin events are never
+    critical by default."""
+    if event_type in CRITICAL_EVENT_TYPES:
+        return True
+    plugin_type = _plugin_type(event_type)
+    return plugin_type is not None and plugin_type.critical
+
+
+def event_level(event_type: str, severity: Optional[str] = None) -> str:
+    """The level (low ... critical) an event counts as. Built-in types:
+    EVENT_SEVERITY, "low" if not listed. Plugin types: the event's own
+    severity (or the type's declared default) only when the plugin is
+    configured as critical, "low" otherwise -- a plugin can't make its
+    events more important on its own."""
+    plugin_type = _plugin_type(event_type)
+    if plugin_type is None:
+        return EVENT_SEVERITY.get(event_type, SEVERITY_LEVELS[0])
+    if not plugin_type.critical:
+        return SEVERITY_LEVELS[0]
+    return severity if severity in SEVERITY_LEVELS else plugin_type.default_severity
+
+
+def _meets_min_severity(event_type: str, min_severity: str, severity: Optional[str] = None) -> bool:
     """Same ranking as AutoBlocker's min_severity gate; an unknown
     min_severity lets every critical event through."""
-    level = EVENT_SEVERITY.get(event_type, SEVERITY_LEVELS[0])
+    level = event_level(event_type, severity)
     minimum = min_severity if min_severity in SEVERITY_LEVELS else SEVERITY_LEVELS[0]
     return SEVERITY_LEVELS.index(level) >= SEVERITY_LEVELS.index(minimum)
 
@@ -168,7 +203,7 @@ class NotificationDispatcher:
         and not currently on cooldown for that channel. Never raises --
         each channel's send is wrapped so one bad channel can't block the
         others or crash the caller."""
-        if event.event_type not in CRITICAL_EVENT_TYPES:
+        if not is_critical_type(event.event_type):
             return
 
         notifications = self.config.notifications
@@ -180,7 +215,7 @@ class NotificationDispatcher:
             self._send_email(event)
         alert = None
         for channel in self.webhook_channels:
-            if not channel.usable or not _meets_min_severity(event.event_type, channel.min_severity):
+            if not channel.usable or not _meets_min_severity(event.event_type, channel.min_severity, event.severity):
                 continue
             if not self._should_send(channel.name, event):
                 continue
@@ -195,7 +230,7 @@ class NotificationDispatcher:
         return Alert(
             event_type=event.event_type,
             title=event_title(event.event_type),
-            severity=EVENT_SEVERITY.get(event.event_type, SEVERITY_LEVELS[0]),
+            severity=event_level(event.event_type, event.severity),
             source_ip=_shown_source(event.source_ip),
             timestamp=event.timestamp,
             details=event.details,
