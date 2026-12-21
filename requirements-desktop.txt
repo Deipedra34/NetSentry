@@ -1,2 +1,2 @@
 -r requirements.txt
-pywebview>=4.4
+pywebview>=6.2.1
