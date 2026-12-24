@@ -155,6 +155,11 @@ netsentry/
 │   └── healthcheck.py            # Container HEALTHCHECK (pings /healthz)
 ├── scripts/
 │   └── train_ml_model.py         # Offline trainer for MLAnomalyDetector's model
+├── benchmarks/                   # Performance benchmarks, not shipped (see "Performance")
+│   ├── traffic.py                # Seeded synthetic traffic profiles
+│   ├── runner.py, stats.py       # Repetitions, timing and statistics
+│   ├── compare.py                # Comparing two result files
+│   └── suites/                   # One module per area: parser, detectors, pipeline, ...
 ├── src/
 │   ├── config.py                # Typed config dataclasses + YAML loader
 │   ├── packet_info.py            # Protocol-agnostic packet representation
@@ -3438,11 +3443,12 @@ example), run the command next to each target directly:
 | `make test` | `python -m pytest -q` | the test suite |
 | `make coverage` | `python -m pytest -q --cov --cov-report=term --cov-report=xml` | the tests with branch coverage; fails below 93% |
 | `make lint` | `python -m ruff check .` | pycodestyle, pyflakes, import order, bugbear and pyupgrade rules |
-| `make typecheck` | `python -m mypy` | types in `src/` and `main.py` |
+| `make typecheck` | `python -m mypy` | types in `src/`, `main.py` and `benchmarks/` |
 | `make security` | `python -m bandit -q -c pyproject.toml -r src main.py scripts docker benchmarks` | common security mistakes |
 | `make audit` | `python -m pip_audit -r requirements.txt` | known vulnerabilities in the dependencies (needs network access) |
 | `make version-check` | `python scripts/check_version.py` | the version is a semantic version with a CHANGELOG.md section |
 | `make check` | all of lint, typecheck, security and test | |
+| `make bench-quick` | `python -m benchmarks run --quick --output-dir benchmark-results` | the performance benchmarks in under a minute (see [Performance](#performance)) |
 
 `pre-commit run --all-files` runs the pre-commit hooks on every file. The
 tool settings live in `pyproject.toml`, `.pre-commit-config.yaml` and
