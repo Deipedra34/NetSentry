@@ -3496,7 +3496,7 @@ example), run the command next to each target directly:
 | `make lint` | `python -m ruff check .` | pycodestyle, pyflakes, import order, bugbear and pyupgrade rules |
 | `make typecheck` | `python -m mypy` | types in `src/`, `main.py` and `benchmarks/` |
 | `make security` | `python -m bandit -q -c pyproject.toml -r src main.py scripts docker benchmarks` | common security mistakes |
-| `make audit` | `python -m pip_audit -r requirements.txt` | known vulnerabilities in the dependencies (needs network access) |
+| `make audit` | `python -m pip_audit -r requirements.txt --ignore-vuln CVE-2026-137940` | known vulnerabilities in the dependencies (needs network access); the one ignored ID has no fixed release and is unreachable from NetSentry (see below) |
 | `make version-check` | `python scripts/check_version.py` | the version is a semantic version with a CHANGELOG.md section |
 | `make check` | all of lint, typecheck, security and test | |
 | `make bench-quick` | `python -m benchmarks run --quick --output-dir benchmark-results` | the performance benchmarks in under a minute (see [Performance](#performance)) |
@@ -3513,7 +3513,11 @@ workflow's own `GITHUB_TOKEN`.
 
 - **CI** (`.github/workflows/ci.yml`), on every push to `main` and every
   pull request:
-  - ruff, mypy, bandit and pip-audit;
+  - ruff, mypy, bandit and pip-audit. pip-audit ignores only advisories
+    that have no fixed release yet and whose code NetSentry never reaches,
+    each listed with its reason in `ci.yml`: today CVE-2026-137940, in
+    Pillow's `ImageMath` divide and modulo, which neither NetSentry nor
+    reportlab uses;
   - the test suite on Python 3.10, 3.11, 3.12, 3.13 and 3.14 on Linux, and
     on 3.10 and 3.14 on Windows;
   - a coverage run that uploads `coverage.xml` and fails below 94%;

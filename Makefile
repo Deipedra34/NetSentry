@@ -42,8 +42,9 @@ typecheck:
 security:
 	$(PYTHON) -m bandit -q -c pyproject.toml -r src main.py scripts docker benchmarks
 
+# the ignored ID and why: see the audit job in .github/workflows/ci.yml
 audit:
-	$(PYTHON) -m pip_audit -r requirements.txt
+	$(PYTHON) -m pip_audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
 check: lint typecheck security test
 
