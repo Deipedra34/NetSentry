@@ -20,7 +20,10 @@ ignore = ["UP006", "UP007", "UP035", "UP045"]
 known-first-party = ["src", "main", "tests", "benchmarks"]
 
 [tool.coverage.run]
-# the application code: the src/ package and the main.py entry point
+# the application code: the src/ package and the main.py entry point.
+# Tooling is left out, as scripts/ always was: benchmarks/ is measured by
+# its own tests (tests/test_bench_*.py) but is not shipped and not part of
+# the threshold below (docs/performance-design.md "Tests")
 source = ["src", "main"]
 branch = true
 omit = ["tests/*"]

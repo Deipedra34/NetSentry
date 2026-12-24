@@ -394,6 +394,21 @@ follows the same rules:
 The outcome, including "nothing worth changing" where that is the
 finding, is in [performance.md](performance.md).
 
+## Tests
+
+The benchmark code has its own tests (`tests/test_bench_*.py`). They run
+in the default `pytest` run and keep it fast:
+
+- synthetic data only, tiny counts, no sleeping and no timing
+  assertions: the runner is tested with a fake clock;
+- no socket other than loopback, and the firewall, notification, SIEM
+  and intelligence code is mocked to fail if it is reached.
+
+`benchmarks/` is linted (ruff), type-checked (mypy) and scanned (bandit)
+like the application. It is left out of the coverage source and its
+threshold, like `scripts/`: it is tooling that is never shipped or
+installed, and the threshold describes the application code.
+
 ## Why an in-house runner
 
 `pytest-benchmark` and similar tools are good, but they add a dependency
