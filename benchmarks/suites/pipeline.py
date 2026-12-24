@@ -112,6 +112,20 @@ def engine(ctx: BenchContext) -> list:
     return []
 
 
+# every other profile, for comparing traffic shapes; the run's own profile
+# is measured by pipeline.engine
+OTHER_PROFILES = ("scan_heavy", "flood", "dns_heavy", "tls_heavy", "many_hosts", "ipv6_mix")
+
+
+@register("pipeline", "profiles", "the full engine pipeline on every other traffic profile")
+def profiles(ctx: BenchContext) -> list:
+    config = pipeline_config(ctx)
+    for profile in OTHER_PROFILES:
+        if profile != ctx.settings.profile:
+            measure_pipeline(ctx, f"engine.{profile}", ctx.traffic(profile), config)
+    return []
+
+
 # the processing time may use at most this share of the simulated time
 SUSTAINABLE_UTILIZATION = 0.90
 START_RATE = 1_000.0

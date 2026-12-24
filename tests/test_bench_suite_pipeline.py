@@ -104,3 +104,14 @@ def test_sustainable_benchmark(tmp_path: Path, no_outside_world: None) -> None:
     metric = result.metric("pipeline.sustainable.benign_mix.packets_per_second")
     assert metric is not None and metric.params["trials"]
     assert result.checks[-1].name == "pipeline.sustainable.benign_mix"
+
+
+def test_pipeline_on_every_other_profile(tmp_path: Path, no_outside_world: None) -> None:
+    settings = make_settings("quick", packets=150, hosts=20, repetitions=1, warmup=0, profile="flood",
+                             only=("pipeline.profiles",), output_dir=tmp_path)
+    result, _ = run_suite(settings, io.StringIO())
+    assert result.errors == []
+    names = {m.name for m in result.metrics}
+    for profile in pipeline.OTHER_PROFILES:
+        expected = f"pipeline.engine.{profile}.packets_per_second"
+        assert (expected in names) == (profile != "flood")
