@@ -57,3 +57,50 @@ def test_one_pipeline_stores_dispatches_and_cleans_up(tmp_path: Path, no_outside
     assert sum(t.messages for t in built.transports) == events
     pipeline.close_pipeline(built)
     assert not (tmp_path / "one.db").exists()
+
+
+def fake_trials(limit: float):  # type: ignore[no-untyped-def]
+    """A trial function whose pipeline keeps up with anything up to limit."""
+    seen = []
+
+    def trial(rate: float) -> pipeline.Trial:
+        seen.append(rate)
+        return pipeline.Trial(rate, [rate / limit * 0.9])
+
+    return trial, seen
+
+
+def test_the_search_doubles_then_bisects() -> None:
+    trial, seen = fake_trials(limit=10_000)
+    best, trials = pipeline.search_sustainable_rate(trial)
+    assert seen[:5] == [1_000, 2_000, 4_000, 8_000, 16_000]
+    assert len(seen) == 5 + pipeline.BISECT_STEPS
+    assert 8_000 <= best <= 10_000
+    assert all(t.sustainable == (t.rate <= 10_000) for t in trials)
+
+
+def test_the_search_goes_down_when_the_start_is_too_fast() -> None:
+    trial, seen = fake_trials(limit=300)
+    best, _ = pipeline.search_sustainable_rate(trial)
+    assert seen[:3] == [1_000, 500, 250]
+    assert 250 <= best <= 300
+
+
+def test_the_search_gives_up_below_a_sixteenth() -> None:
+    trial, _ = fake_trials(limit=10)
+    assert pipeline.search_sustainable_rate(trial)[0] == 0.0
+
+
+def test_the_search_stops_at_the_maximum() -> None:
+    trial, _ = fake_trials(limit=1e12)
+    assert pipeline.search_sustainable_rate(trial, maximum=8_000)[0] == 8_000
+
+
+def test_sustainable_benchmark(tmp_path: Path, no_outside_world: None) -> None:
+    settings = make_settings("quick", packets=200, hosts=30, repetitions=1, warmup=0,
+                             only=("pipeline.sustainable",), output_dir=tmp_path)
+    result, _ = run_suite(settings, io.StringIO())
+    assert result.errors == []
+    metric = result.metric("pipeline.sustainable.benign_mix.packets_per_second")
+    assert metric is not None and metric.params["trials"]
+    assert result.checks[-1].name == "pipeline.sustainable.benign_mix"
