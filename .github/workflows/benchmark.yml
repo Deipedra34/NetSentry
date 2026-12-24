@@ -116,8 +116,12 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          base="$(ls "${RESULTS}"/base/*.json | head -n 1)"
-          current="$(ls "${RESULTS}"/current/*.json | head -n 1)"
+          base="$(find "${RESULTS}/base" -maxdepth 1 -name '*.json' -print -quit)"
+          current="$(find "${RESULTS}/current" -maxdepth 1 -name '*.json' -print -quit)"
+          if [ -z "${base}" ] || [ -z "${current}" ]; then
+            echo "::error::a benchmark run wrote no result file"
+            exit 1
+          fi
           {
             echo "## Benchmarks: current commit"
             echo
