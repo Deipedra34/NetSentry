@@ -58,7 +58,8 @@ def test_benign_mix_composition() -> None:
 
 
 def test_benign_mix_sizes_are_bimodal() -> None:
-    sizes = Counter(p.length for p in generate("benign_mix", SAMPLE) if p.protocol == "TCP" and p.dst_port != 22)
+    sizes = Counter(p.length for p in generate("benign_mix", SAMPLE)
+                    if p.protocol == "TCP" and p.ip_version == 4 and p.dst_port != 22)
     tcp = sum(sizes.values())
     assert sizes[1514] / tcp > 0.35
     assert sizes[66] / tcp > 0.25

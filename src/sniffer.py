@@ -366,6 +366,24 @@ def parse_packet(packet: Any) -> Optional[PacketInfo]:
     return info
 
 
+def decode_frame(data: bytes, timestamp: float) -> Any:
+    """Dissects raw Ethernet frame bytes into a Scapy packet stamped with
+    timestamp, as a capture would hand it to parse_packet(). For tools
+    that have the bytes without a capture (the benchmark suite's frame
+    builder and PCAP replay); nothing here opens a socket."""
+    # importing the layers parse_packet() reads registers their bindings,
+    # so Ether() dissects all the way down to DNS and DHCP
+    import scapy.layers.dhcp  # noqa: F401
+    import scapy.layers.dns  # noqa: F401
+    import scapy.layers.inet  # noqa: F401
+    import scapy.layers.inet6  # noqa: F401
+    from scapy.layers.l2 import Ether
+
+    packet = Ether(data)
+    packet.time = timestamp
+    return packet
+
+
 def list_interfaces() -> List[str]:
     """Names of every interface scapy can see. Raises RuntimeError if scapy
     itself isn't installed (happens if someone skipped requirements.txt)."""

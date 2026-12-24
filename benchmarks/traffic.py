@@ -248,6 +248,8 @@ def canonical_ipv6(value: int) -> str:
 
 def _tcp(gen: TrafficGenerator, now: float, src: str, dst: str, sport: int, dport: int, flags: str,
          size: int, version: int = 4) -> PacketInfo:
+    if version == 6 and size < 74:
+        size += 20  # the IPv6 header is 20 bytes longer than IPv4's
     return PacketInfo(
         timestamp=now, src_ip=src, dst_ip=dst, protocol="TCP", src_port=sport, dst_port=dport,
         tcp_flags=flags, length=size, ip_length=size - 14, ip_version=version,
