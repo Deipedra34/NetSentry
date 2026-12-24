@@ -58,6 +58,19 @@ _DOCUMENTATION_NETWORKS: Sequence[IPNetwork] = (
 DEFAULT_AGGREGATE_PREFIX_LENGTH = 64
 
 
+# Parsing the same few thousand addresses' text over and over is a large
+# share of per-packet time. Addresses are immutable, so the most recent
+# answers are kept; text that isn't an address raises every time, as
+# before (exceptions are never cached). Bounded like PUBLIC_CACHE_SIZE.
+PARSE_CACHE_SIZE = 4096
+
+
+@lru_cache(maxsize=PARSE_CACHE_SIZE)
+def ip_from_text(text: str) -> IPAddress:
+    """ipaddress.ip_address(text), remembered for recent text."""
+    return ipaddress.ip_address(text)
+
+
 def _parse_raw(value: object) -> Optional[IPAddress]:
     """value as an address with any zone ID removed, IPv4-mapped addresses
     left as they are; None if it isn't exactly one address. Surrounding
@@ -71,7 +84,7 @@ def _parse_raw(value: object) -> Optional[IPAddress]:
         if text.startswith("[") and text.endswith("]"):
             text = text[1:-1]
         try:
-            address = ipaddress.ip_address(text)
+            address = ip_from_text(text)
         except ValueError:
             return None
     if isinstance(address, ipaddress.IPv6Address) and address.scope_id:

@@ -28,6 +28,7 @@ from src.addresses import (
     canonical,
     format_endpoint,
     in_networks,
+    ip_from_text,
     is_public_address,
     parse_networks,
 )
@@ -1615,8 +1616,8 @@ class BeaconingDetector(Detector):
         if packet.dst_port in self.ignore_ports or packet.src_port in self.ignore_ports:
             return False
         try:
-            src = ipaddress.ip_address(packet.src_ip)
-            dst = ipaddress.ip_address(packet.dst_ip)
+            src = ip_from_text(packet.src_ip)
+            dst = ip_from_text(packet.dst_ip)
         except ValueError:
             return False
         if not self.include_internal and _is_internal(src) and _is_internal(dst):
@@ -1864,8 +1865,8 @@ class ExfiltrationDetector(Detector):
         if packet.is_arp or not packet.src_ip or not packet.dst_ip:
             return []
         try:
-            src = ipaddress.ip_address(packet.src_ip)
-            dst = ipaddress.ip_address(packet.dst_ip)
+            src = ip_from_text(packet.src_ip)
+            dst = ip_from_text(packet.dst_ip)
         except ValueError:
             return []
         src_internal = _is_internal(src)
