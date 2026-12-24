@@ -349,3 +349,36 @@ Looked at and left alone:
   commit.
 - **Watch the parser, not the detectors**, when sizing a sensor for a
   busy link: Scapy decoding is the limit (see the capture recipe below).
+
+## Limits of these numbers
+
+- **One machine.** Everything above was measured on one Apple M4 laptop
+  under macOS. Linux and Windows were not measured, and neither were
+  x86 CPUs, Raspberry Pi-class boards or virtual machines. The CI
+  workflow runs on shared Linux runners; use its numbers for comparing
+  commits, not as absolute figures.
+- **One Python.** CPython 3.13.18 only. NetSentry supports 3.10 to 3.14;
+  older versions are generally slower.
+- **Synthetic traffic.** The profiles are built to exercise every code
+  path at known rates, not to look like any particular network. A real
+  network has other mixes, packet sizes and bursts.
+- **No capture.** Parsing is measured on frames already in memory. The
+  NIC, driver, libpcap or Npcap, kernel buffers and Scapy's capture loop
+  are not included, and on a busy link they usually limit throughput
+  before detection does. See the recipe below.
+- **One core.** NetSentry processes packets on one thread. The figures
+  are what that thread can do; other cores stay free for the dashboard,
+  the SIEM senders and the operating system.
+- **Default settings.** Detector thresholds, windows and caps are the
+  defaults from `config.yaml`. Notifications, threat intelligence, GeoIP,
+  PCAP export and reports are off, as by default; SIEM forwarding is on
+  in the pipeline benchmark, to in-memory transports.
+- **Peak RSS** comes from `resource.getrusage`, whose units differ by
+  OS; it is the whole benchmark process at its highest, not NetSentry
+  alone. `tracemalloc` figures count Python allocations only.
+- **Run length.** Longer runs are slower per packet, because detector
+  tables fill up: the same pipeline did 50,439 packets/s on 20,000
+  packets and 33,634 on 200,000. Compare figures of the same scale.
+- **Noise.** Metrics flagged noisy varied by more than 10% between
+  repetitions. Latency samples are per event, not per repetition, so
+  their spread describes the events, not the measurement.
