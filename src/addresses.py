@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+from functools import lru_cache
 from typing import Iterable, List, Optional, Sequence, Union
 
 logger = logging.getLogger("netsentry.addresses")
@@ -174,6 +175,17 @@ def is_public_address(value: object) -> bool:
     address = parse_address(value)
     if address is None:
         return False
+    return _is_public(address)
+
+
+# is_global walks a list of special-purpose networks on every call; the
+# answer per address never changes, so the most recent ones are kept.
+# Bounded, so random spoofed sources cost a cache miss, never memory.
+PUBLIC_CACHE_SIZE = 4096
+
+
+@lru_cache(maxsize=PUBLIC_CACHE_SIZE)
+def _is_public(address: IPAddress) -> bool:
     return address.is_global and not address.is_multicast
 
 
