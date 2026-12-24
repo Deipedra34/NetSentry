@@ -330,3 +330,22 @@ Looked at and left alone:
   guarantee, so it was not done.
 - The detectors' own Python code showed no single hotspot worth a change
   that would keep its behavior identical.
+
+## Tuning advice
+
+- **Run only the detectors you need** (`--detectors` or the config): the
+  pipeline's cost is roughly the sum of the detectors' costs above.
+  `exfiltration`, `port_scan`, `dns_tunnel` on DNS-heavy links and a
+  large ML model are the expensive ones.
+- **Keep the ML model small.** Its cost grows with the number of trees.
+- **Whitelist busy, trusted sources** (backup servers, monitoring): their
+  packets skip detection entirely.
+- **Prune old events** if the dashboard feels slow: its counts and
+  timelines take time in proportion to the stored events, about 0.5 s per
+  query at 1M rows here.
+- **Use few plugins, and keep them cheap.** The first plugin costs about
+  6 µs per packet before it does anything.
+- **Put the database on a fast local disk.** Each stored event is one
+  commit.
+- **Watch the parser, not the detectors**, when sizing a sensor for a
+  busy link: Scapy decoding is the limit (see the capture recipe below).
