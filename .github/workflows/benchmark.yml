@@ -2,7 +2,8 @@
 # base ref, run one after the other on the same runner, then compared.
 # Manual or weekly only, never on pull requests and never a required
 # check: shared runners are too noisy for a pass/fail gate. Results are
-# uploaded as an artifact and shown in the job summary, never committed.
+# uploaded as an artifact (with a cProfile of the current pipeline) and
+# shown in the job summary, never committed.
 # Nothing here captures traffic, needs secrets or writes to the repository.
 name: Benchmarks
 
@@ -106,6 +107,10 @@ jobs:
           # shellcheck disable=SC2086
           python -m benchmarks run ${FLAG} --output-dir "${RESULTS}/current"
           echo "status=$?" >> "$GITHUB_OUTPUT"
+
+      - name: Profile the current pipeline
+        if: always()
+        run: python -m benchmarks profile --quick --output-dir "${RESULTS}/profile"
 
       - name: Compare and write the job summary
         if: always()

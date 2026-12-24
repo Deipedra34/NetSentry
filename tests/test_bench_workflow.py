@@ -34,3 +34,9 @@ def test_permissions_secrets_and_pins() -> None:
             assert step["with"]["persist-credentials"] is False
         # inputs reach shells only through env
         assert "inputs." not in step.get("run", "")
+
+
+def test_the_current_pipeline_is_profiled_into_the_artifact() -> None:
+    steps = load()["jobs"]["benchmark"]["steps"]
+    runs = [step.get("run", "") for step in steps]
+    assert any("python -m benchmarks profile" in run and "${RESULTS}/profile" in run for run in runs)
