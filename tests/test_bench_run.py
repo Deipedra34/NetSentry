@@ -59,6 +59,8 @@ def test_run_writes_a_result_and_prints_a_table(fake_suite: None, tmp_path: Path
     assert "demo.count.packets_per_second" in text and "[PASS] demo.count.saw_packets" in text
     assert "seed 20261224" in text and str(files[0]) in text
     assert "demo.count took " in text
+    assert files[0].with_suffix(".txt").read_text(encoding="utf-8") in text
+    assert "| `demo.count.packets_per_second` |" in files[0].with_suffix(".md").read_text(encoding="utf-8")
     assert "must not reach the console" not in capsys.readouterr().err
 
 

@@ -100,7 +100,7 @@ def settings_from(args: argparse.Namespace) -> RunSettings:
 
 def _run(args: argparse.Namespace, out: IO[str]) -> int:
     from benchmarks.context import run_suite
-    from benchmarks.report import format_text
+    from benchmarks.report import format_markdown, format_text
 
     try:
         settings = settings_from(args)
@@ -109,8 +109,12 @@ def _run(args: argparse.Namespace, out: IO[str]) -> int:
         out.write(f"error: {exc}\n")
         return 2
     result, path = run_suite(settings, out)
-    out.write("\n" + format_text(result))
-    out.write(f"\nResult written to {path}\n")
+    text = format_text(result)
+    out.write("\n" + text)
+    # the same report next to the result, as text and as Markdown
+    path.with_suffix(".txt").write_text(text, encoding="utf-8")
+    path.with_suffix(".md").write_text(format_markdown(result), encoding="utf-8")
+    out.write(f"\nResult written to {path} (reports: .txt and .md beside it)\n")
     return 1 if result.errors or result.failed_checks else 0
 
 
