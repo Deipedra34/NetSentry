@@ -382,3 +382,37 @@ Looked at and left alone:
 - **Noise.** Metrics flagged noisy varied by more than 10% between
   repetitions. Latency samples are per event, not per repetition, so
   their spread describes the events, not the measurement.
+
+## Measuring real capture on your own network
+
+The benchmarks never capture. To see what capture adds on your hardware,
+measure it yourself, only on a network and machines you own or are
+explicitly allowed to test:
+
+1. **Record a sample** of your own traffic, limited in size and time:
+
+   ```bash
+   sudo tcpdump -i <interface> -s 0 -c 200000 -w sample.pcap
+   ```
+
+   The file contains real addresses and payloads from your network:
+   keep it private and delete it when you are done.
+2. **Replay it through the parser** (the file is only read; nothing is
+   sent or captured):
+
+   ```bash
+   python -m benchmarks run --only sniffer.parse --pcap sample.pcap
+   ```
+
+   Classic PCAP files with Ethernet frames are accepted; convert pcapng
+   with `editcap -F pcap in.pcapng out.pcap`.
+3. **Measure live capture** by running NetSentry as usual while you
+   generate a known load between two of your own hosts, for example with
+   `iperf3 -c <your other host> -b 200M -l 200` for small packets, and
+   watch for drops:
+   - Linux: `ip -s link show <interface>` (RX dropped) and the "packets
+     dropped by kernel" line tcpdump prints when it stops;
+   - NetSentry's own log and the dashboard's event rate.
+
+   Raise the load step by step; the rate at which drops start is your
+   capture limit. Never point a load generator at hosts you don't own.
