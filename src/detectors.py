@@ -14,7 +14,7 @@ import logging
 import math
 import statistics
 from abc import ABC, abstractmethod
-from collections import Counter, defaultdict, deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, FrozenSet, List, Optional, Tuple, Union
@@ -256,13 +256,17 @@ class ArpSpoofDetector(Detector):
     """
 
     name = "ARP_SPOOF"
+    # Same bound as the other per-source tables: a flood of ARP replies from
+    # random spoofed ips must not grow the bindings table without limit.
+    # Past this many ips, the least recently active one is forgotten.
+    MAX_TRACKED_SOURCES = 10_000
 
     def __init__(self, cooldown: float = 60.0) -> None:
         # cooldown = how long to wait before re-alerting on the same ip, so we
         # don't spam the log every single packet while an attack's ongoing
         self.cooldown = cooldown
         # ip -> {mac: last_seen_timestamp}
-        self._bindings: Dict[str, Dict[str, float]] = defaultdict(dict)
+        self._bindings: Dict[str, Dict[str, float]] = {}
         self._last_alert: Dict[str, float] = {}
 
     def process_packet(self, packet: PacketInfo) -> List[Event]:
@@ -275,7 +279,7 @@ class ArpSpoofDetector(Detector):
             return []
 
         now = packet.timestamp
-        macs = self._bindings[packet.src_ip]
+        macs = _bounded_get(self._bindings, packet.src_ip, dict, self.MAX_TRACKED_SOURCES)
         is_new_mac = packet.src_mac not in macs
         macs[packet.src_mac] = now
 
@@ -286,7 +290,7 @@ class ArpSpoofDetector(Detector):
         if not is_new_mac and now - last_alert < self.cooldown:
             return []
 
-        self._last_alert[packet.src_ip] = now
+        _remember_alert(self._last_alert, packet.src_ip, now, self.MAX_TRACKED_SOURCES)
         mac_list = sorted(macs.keys())
         details = (
             f"IP {packet.src_ip} is associated with {len(mac_list)} MAC addresses: "
