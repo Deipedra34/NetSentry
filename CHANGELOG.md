@@ -26,7 +26,8 @@ dates; the entries are taken from the commit history of each tag.
   encoded with `struct` for the parser. `--pcap` also replays a classic
   PCAP file through the parser (read only).
 - Benchmarks for Scapy parsing, every detector on its own (IPv6 and the
-  ML detector with a tiny model included), the full engine pipeline, the
+  ML detector with a tiny model included), the full engine pipeline on
+  every traffic profile, the
   highest sustainable single-core packet rate, database inserts and
   dashboard queries at 10k, 100k and 1M stored events, memory
   (`tracemalloc` and peak RSS), packet-to-event latency to `/api/events`
