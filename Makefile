@@ -34,7 +34,7 @@ typecheck:
 	$(PYTHON) -m mypy
 
 security:
-	$(PYTHON) -m bandit -q -c pyproject.toml -r src main.py scripts docker
+	$(PYTHON) -m bandit -q -c pyproject.toml -r src main.py scripts docker benchmarks
 
 audit:
 	$(PYTHON) -m pip_audit -r requirements.txt

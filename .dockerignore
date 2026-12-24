@@ -11,8 +11,9 @@ __pycache__/
 .venv/
 venv/
 
-# --- Tests (not run inside the image) ---
+# --- Tests and benchmarks (not run inside the image) ---
 tests/
+benchmarks/
 
 # --- NetSentry runtime artifacts (bind-mounted at runtime instead) ---
 *.db

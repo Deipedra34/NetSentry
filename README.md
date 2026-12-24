@@ -3439,7 +3439,7 @@ example), run the command next to each target directly:
 | `make coverage` | `python -m pytest -q --cov --cov-report=term --cov-report=xml` | the tests with branch coverage; fails below 93% |
 | `make lint` | `python -m ruff check .` | pycodestyle, pyflakes, import order, bugbear and pyupgrade rules |
 | `make typecheck` | `python -m mypy` | types in `src/` and `main.py` |
-| `make security` | `python -m bandit -q -c pyproject.toml -r src main.py scripts docker` | common security mistakes |
+| `make security` | `python -m bandit -q -c pyproject.toml -r src main.py scripts docker benchmarks` | common security mistakes |
 | `make audit` | `python -m pip_audit -r requirements.txt` | known vulnerabilities in the dependencies (needs network access) |
 | `make version-check` | `python scripts/check_version.py` | the version is a semantic version with a CHANGELOG.md section |
 | `make check` | all of lint, typecheck, security and test | |

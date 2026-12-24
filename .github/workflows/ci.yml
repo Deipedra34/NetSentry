@@ -149,7 +149,7 @@ jobs:
       - name: Install bandit (the version pinned in requirements-dev.txt)
         run: python -m pip install "$(grep -E '^bandit==' requirements-dev.txt)"
       - name: Run bandit (same as `make security`)
-        run: python -m bandit -q -c pyproject.toml -r src main.py scripts docker
+        run: python -m bandit -q -c pyproject.toml -r src main.py scripts docker benchmarks
 
   version:
     name: Version consistency
