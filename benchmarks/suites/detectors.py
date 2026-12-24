@@ -30,6 +30,18 @@ VOLUME: Dict[str, Tuple[str, ...]] = {
     "brute_force": ("benign_mix", "scan_heavy", "flood"),
 }
 
+CONTENT: Dict[str, Tuple[str, ...]] = {
+    "arp_spoof": ("benign_mix", "many_hosts"),
+    "dns_tunnel": ("benign_mix", "dns_heavy"),
+    "tls_anomaly": ("benign_mix", "tls_heavy"),
+    "ml_anomaly": ("benign_mix", "many_hosts"),
+    # the profiles carry no DHCPv4: this measures the cost every other
+    # packet pays for the detector being on
+    "dhcp": ("benign_mix",),
+    "beaconing": ("benign_mix", "many_hosts"),
+    "exfiltration": ("benign_mix", "many_hosts"),
+}
+
 
 def fresh_detector(config: Config, name: str) -> Detector:
     return build_detectors(config, [name])[0]
@@ -64,4 +76,13 @@ def measure_detectors(ctx: BenchContext, group: str, table: Dict[str, Tuple[str,
 @register("detectors", "volume", "port scan, SYN flood, traffic anomaly, ICMP and brute-force detectors alone")
 def volume(ctx: BenchContext) -> list:
     measure_detectors(ctx, "volume", VOLUME)
+    return []
+
+
+@register("detectors", "content", "ARP, DNS tunneling, TLS, ML (tiny synthetic model), DHCP, beaconing and "
+          "exfiltration detectors alone")
+def content(ctx: BenchContext) -> list:
+    measure_detectors(ctx, "content", CONTENT, with_ml_model=True)
+    ctx.note("detectors.ml_anomaly uses a tiny Isolation Forest trained on synthetic traffic; a real model's "
+             "cost depends on its size")
     return []

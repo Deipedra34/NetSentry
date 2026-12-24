@@ -47,3 +47,23 @@ def test_the_benchmark_config_keeps_outputs_off(tmp_path: Path) -> None:
     broken.auto_block.enabled = True
     with pytest.raises(RuntimeError, match="auto_block"):
         common.assert_off(broken, "auto_block")
+
+
+def test_content_detectors_with_a_tiny_ml_model(tmp_path: Path) -> None:
+    result = run(tmp_path, "detectors.content", packets=400)
+    for name, profiles in detectors.CONTENT.items():
+        for profile in profiles:
+            assert result.metric(f"detectors.{name}.{profile}.us_per_packet") is not None
+
+
+def test_the_tiny_ml_model_loads_and_scores(tmp_path: Path) -> None:
+    from src.detectors import MLAnomalyDetector
+    from src.packet_info import PacketInfo
+
+    path = common.tiny_ml_model(tmp_path, seed=3)
+    assert common.tiny_ml_model(tmp_path, seed=3) == path  # trained once
+    detector = MLAnomalyDetector(model_path=str(path))
+    assert detector._bundle is not None
+    score = detector._score(detector._bundle, [1.0, 1.0, 1.0, 100.0, 1.0, 0.0, 0.0, 0.0])
+    assert -1.0 <= score <= 1.0
+    assert detector.process_packet(PacketInfo(timestamp=1.0, src_ip="10.0.0.9")) == []
