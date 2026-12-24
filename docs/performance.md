@@ -269,3 +269,31 @@ The full pipeline on `benign_mix` with trivial plugins (each
   disabled after exactly one budget window of 1,000 calls, and one that
   raises on every packet after 11 errors (`max_errors` is 10). The
   engine goes on in both cases.
+
+## SIEM forwarding and the live stream
+
+**SIEM**: events normalized, queued, rendered and delivered, 2,000 per
+repetition:
+
+| Destination | Events/s | CV |
+|---|---:|---:|
+| In memory, JSON | 61,899 | 2.3% |
+| In memory, RFC 5424 | 37,193 | 4.2% |
+| In memory, CEF | 28,612 | 13.3% (noisy) |
+| TCP to a listener on 127.0.0.1, JSON lines | 37,852 | 2.8% |
+
+A burst of 5,000 events into a queue of 1,000 (`siem.queue_size`) with
+no sender running kept exactly 1,000 and dropped 4,000, at 10.9 µs per
+event: the engine never waits for a slow collector.
+
+**Live stream fan-out**: one poll delivering 900 stored events to every
+open client, CPU time per delivered event:
+
+| Clients | µs per delivered event |
+|---:|---:|
+| 1 | 6.90 |
+| 10 | 1.89 |
+| 50 | 1.46 |
+
+Each event is read and serialized once per poll and only queued per
+client, so more clients cost little more in total.
