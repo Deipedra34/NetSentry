@@ -230,3 +230,20 @@ No table grew past its cap, and no table without a cap kept growing.
 The two tables that did grow without limit before this release (the
 ARP spoofing detector's bindings and the TLS anomaly detector's
 cooldowns) are now capped; see the CHANGELOG.
+
+## Latency
+
+From the packet entering the engine until its event can be read, one
+sample per event (6,285 events over all repetitions):
+
+| Path | Median | p95 |
+|---|---:|---:|
+| `/api/events` (dashboard list) | 0.83 ms | 1.53 ms |
+| Live stream, an open client's queue | 0.88 ms | 1.60 ms |
+
+This is processing time: detection, the database commit and the read.
+On top of it come the waits that are configuration, not cost: the
+dashboard's refresh interval for the list (5 s by default) and the live
+stream's poll interval (`live_stream.poll_interval_ms`, 1 s by default).
+The spread (CV about 38%) is the events', not the measurement's: an
+event whose packet also updates large detector tables takes longer.
