@@ -67,3 +67,21 @@ def test_the_tiny_ml_model_loads_and_scores(tmp_path: Path) -> None:
     score = detector._score(detector._bundle, [1.0, 1.0, 1.0, 100.0, 1.0, 0.0, 0.0, 0.0])
     assert -1.0 <= score <= 1.0
     assert detector.process_packet(PacketInfo(timestamp=1.0, src_ip="10.0.0.9")) == []
+
+
+def test_ipv6_detectors(tmp_path: Path) -> None:
+    result = run(tmp_path, "detectors.ipv6")
+    for name, profiles in detectors.IPV6.items():
+        for profile in profiles:
+            assert result.metric(f"detectors.{name}.{profile}.us_per_packet") is not None
+
+
+def test_every_detector_in_the_engine_is_benchmarked() -> None:
+    from src.engine import DETECTOR_NAMES
+
+    covered = [name for table in detectors.GROUPS.values() for name in table]
+    assert sorted(covered) == sorted(DETECTOR_NAMES)
+    assert len(covered) == len(set(covered))
+    from benchmarks.traffic import PROFILES
+
+    assert all(profile in PROFILES for table in detectors.GROUPS.values() for p in table.values() for profile in p)

@@ -42,6 +42,14 @@ CONTENT: Dict[str, Tuple[str, ...]] = {
     "exfiltration": ("benign_mix", "many_hosts"),
 }
 
+# the IPv6 link-local detectors (they run only with ipv6.enabled, the default)
+IPV6: Dict[str, Tuple[str, ...]] = {
+    "ndp_spoofing": ("ipv6_mix", "benign_mix"),
+    "rogue_ra": ("ipv6_mix", "benign_mix"),
+    "rogue_dhcpv6": ("ipv6_mix", "benign_mix"),
+}
+GROUPS = {"volume": VOLUME, "content": CONTENT, "ipv6": IPV6}
+
 
 def fresh_detector(config: Config, name: str) -> Detector:
     return build_detectors(config, [name])[0]
@@ -85,4 +93,10 @@ def content(ctx: BenchContext) -> list:
     measure_detectors(ctx, "content", CONTENT, with_ml_model=True)
     ctx.note("detectors.ml_anomaly uses a tiny Isolation Forest trained on synthetic traffic; a real model's "
              "cost depends on its size")
+    return []
+
+
+@register("detectors", "ipv6", "NDP spoofing, rogue RA and rogue DHCPv6 detectors alone")
+def ipv6(ctx: BenchContext) -> list:
+    measure_detectors(ctx, "ipv6", IPV6)
     return []
