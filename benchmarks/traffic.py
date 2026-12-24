@@ -44,6 +44,20 @@ _WORDS = ("www", "mail", "api", "cdn", "static", "login", "img", "news", "shop",
 
 Builder = Callable[["TrafficGenerator", float], PacketInfo]
 
+# attack bursts (docs/performance-design.md "Packets that trigger events")
+BURST_LENGTH = 20
+BURST_SPACING = 0.001
+ATTACKER_COUNT = 20
+ATTACK_KINDS = ("attack_port_scan", "attack_brute_force", "attack_dns_tunnel")
+
+
+def burst_start_probability(event_share: float) -> float:
+    """The per-packet chance of starting a burst that makes event_share of
+    all packets attack packets: s = pL / (1 + p(L - 1)) solved for p."""
+    if event_share <= 0:
+        return 0.0
+    return event_share / (BURST_LENGTH - event_share * (BURST_LENGTH - 1))
+
 
 @dataclass(frozen=True)
 class Profile:
@@ -134,6 +148,9 @@ class TrafficGenerator:
             for index in range(EXTERNAL_SERVER_COUNT)
             for a, b in [_EXTERNAL_PREFIXES[index % len(_EXTERNAL_PREFIXES)]]
         ]
+        # attack bursts started so far, and the current burst's attacker
+        self.bursts = 0
+        self.attacker = 0
         # per scanner: [target index, next port] (see the "scan" kind)
         self.scan_state: List[List[int]] = [[index, 1] for index in range(10)]
 
@@ -182,7 +199,20 @@ class TrafficGenerator:
             cumulative.append(total)
         rng = self.rng
         now = self.start
+        burst_chance = burst_start_probability(self.event_share)
+        burst_left = 0
+        burst_kind = ""
         for _ in range(count):
+            if burst_left == 0 and burst_chance and rng.random() < burst_chance:
+                burst_kind = ATTACK_KINDS[self.bursts % len(ATTACK_KINDS)]
+                self.bursts += 1
+                self.attacker = rng.randrange(ATTACKER_COUNT)
+                burst_left = BURST_LENGTH
+            if burst_left:
+                burst_left -= 1
+                now += BURST_SPACING
+                yield burst_kind, KINDS[burst_kind](self, now)
+                continue
             now += rng.expovariate(self.rate)
             index = min(bisect.bisect_right(cumulative, rng.random() * total), len(kinds) - 1)
             yield names[index], kinds[index](self, now)
@@ -633,3 +663,31 @@ add_profile("ipv6_mix", "IPv6 web, QUIC and DNS, ICMPv6, Neighbor Discovery, DHC
             blend((1.0, [("https6", 0.35), ("quic6", 0.15), ("dns6", 0.10), ("icmp6_echo", 0.05), ("ndp", 0.12),
                          ("dhcpv6", 0.02), ("router_advertisement", 0.01)]),
                   (0.2, [(k, s) for k, s in BENIGN if k != "https6"] + [("https", 0.05)])))
+
+# --- attack bursts ---------------------------------------------------------------
+
+ATTACKERS = tuple(f"198.51.100.{1 + index}" for index in range(ATTACKER_COUNT))
+# internal hosts that tunnel data out over DNS
+TUNNELING_HOSTS = tuple(f"10.0.250.{1 + index}" for index in range(ATTACKER_COUNT))
+
+
+@kind("attack_port_scan")
+def _attack_port_scan(gen: TrafficGenerator, now: float) -> PacketInfo:
+    """One of a burst of SYNs to distinct ports of one host."""
+    attacker = gen.attacker
+    port = 1 + (gen.bursts * 97 + gen.rng.randrange(1024)) % 1024
+    target = gen.client_ip((gen.bursts * 31 + attacker) % gen.hosts)
+    return _tcp(gen, now, ATTACKERS[attacker], target, 50000 + attacker, port, "S", 60)
+
+
+@kind("attack_brute_force")
+def _attack_brute_force(gen: TrafficGenerator, now: float) -> PacketInfo:
+    """One of a burst of new SSH connection attempts."""
+    return _tcp(gen, now, ATTACKERS[gen.attacker], SSH_SERVER, gen.ephemeral_port(), 22, "S", 74)
+
+
+@kind("attack_dns_tunnel")
+def _attack_dns_tunnel(gen: TrafficGenerator, now: float) -> PacketInfo:
+    """One of a burst of long, high-entropy TXT queries."""
+    qname = f"{random_label(gen, 52, 60)}.{random_label(gen, 20, 30)}.t.example.net"
+    return _dns_query(now, TUNNELING_HOSTS[gen.attacker], qname, "TXT", sport=gen.ephemeral_port())

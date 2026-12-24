@@ -167,3 +167,41 @@ def test_every_profile_is_deterministic_and_monotonic(profile: str) -> None:
     assert fingerprint(first) == fingerprint(generate(profile, 1_000, seed=11))
     stamps = [p.timestamp for p in first]
     assert stamps == sorted(stamps)
+
+
+@pytest.mark.parametrize("share", [0.02, 0.1])
+def test_attack_bursts_make_up_the_event_share(share: float) -> None:
+    kinds = [name for name, _ in TrafficGenerator(event_share=share).stream("benign_mix", 50_000)]
+    attacks = sum(1 for name in kinds if name.startswith("attack_"))
+    assert attacks / len(kinds) == pytest.approx(share, rel=0.3)
+    # bursts are 20 packets of one kind in a row
+    runs = []
+    previous = ""
+    for name in kinds:
+        if name.startswith("attack_"):
+            if name == previous:
+                runs[-1] += 1
+            else:
+                runs.append(1)
+        previous = name
+    assert set(runs) <= {20, 40, 60}
+
+
+def test_no_event_share_means_no_attacks_and_an_unchanged_sequence() -> None:
+    plain = TrafficGenerator(seed=3).packets("benign_mix", 2_000)
+    assert fingerprint(plain) == fingerprint(TrafficGenerator(seed=3, event_share=0.0).packets("benign_mix", 2_000))
+    assert not any(p.src_ip and p.src_ip.startswith("198.51.100.") for p in plain)
+
+
+def test_attack_bursts_trigger_the_detectors() -> None:
+    from src.config import Config
+    from src.engine import build_detectors
+
+    detectors = build_detectors(Config(), ["port_scan", "brute_force", "dns_tunnel"])
+    fired: Counter = Counter()
+    for packet in generate("benign_mix", 20_000, event_share=0.02):
+        for detector in detectors:
+            fired.update(event.event_type for event in detector.process_packet(packet))
+    assert fired["PORT_SCAN"] > 0
+    assert fired["BRUTE_FORCE"] > 0
+    assert fired["DNS_TUNNEL"] > 0
