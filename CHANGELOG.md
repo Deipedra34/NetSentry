@@ -7,6 +7,58 @@ dates; the entries are taken from the commit history of each tag.
 
 ## [Unreleased]
 
+## [3.7.0] - 2026-12-24
+
+### Added
+
+- A performance benchmark suite in `benchmarks/`, run with
+  `python -m benchmarks` (`run`, `profile`, `compare`, `list`, `report`).
+  It never captures traffic, opens raw sockets, touches the firewall or
+  contacts a notification, intelligence or SIEM endpoint: the blocker is
+  a stub, outputs go to in-memory sinks or a loopback listener, and
+  sockets other than loopback are refused for the whole run. It is a
+  development tool: not shipped in the Docker image, not installed, and
+  it adds no dependency.
+- Deterministic synthetic traffic from a seeded generator with simulated
+  time: the profiles `benign_mix`, `scan_heavy`, `flood` (with an IPv6
+  /64), `dns_heavy`, `tls_heavy`, `many_hosts`, `ipv6_mix` and
+  `spoofed_flood`, a configurable share of attack bursts, and frames
+  encoded with `struct` for the parser. `--pcap` also replays a classic
+  PCAP file through the parser (read only).
+- Benchmarks for Scapy parsing, every detector on its own (IPv6 and the
+  ML detector with a tiny model included), the full engine pipeline, the
+  highest sustainable single-core packet rate, database inserts and
+  dashboard queries at 10k, 100k and 1M stored events, memory
+  (`tracemalloc` and peak RSS), packet-to-event latency to `/api/events`
+  and the live stream, plugin host overhead with 0, 1 and 5 plugins, SIEM
+  throughput to memory and to a loopback TCP listener, SIEM queue
+  overflow and live stream fan-out to 1, 10 and 50 clients.
+- A bounded-memory check: every detector is fed a flood in which each
+  packet comes from a new spoofed source, and fails loudly if any of its
+  tables grows past its cap or keeps growing without one.
+- Warmup and at least 5 repetitions, the garbage collector off only in
+  timed sections, min, median, mean, p95, p99, standard deviation and
+  coefficient of variation with a noisy flag, and JSON results with a
+  schema version, the raw samples and the machine. `--quick` finishes in
+  under a minute; `--full` runs the large counts.
+- `python -m benchmarks profile`: cProfile summaries by cumulative and own
+  time, with the `.pstats` file.
+- `run` also writes the report as text and Markdown beside the result;
+  `--parse-packets`, `--insert-events` and `--flood-packets` override the
+  scale's counts; each benchmark's duration is logged.
+- `python -m benchmarks compare A.json B.json`: median and p95 changes,
+  improved, regressed or unchanged within a tolerance widened for noisy
+  metrics, and `--fail-on-regression`.
+- `make bench-quick`, `bench`, `bench-full`, `bench-profile` and
+  `bench-compare`.
+- A Benchmarks workflow (`.github/workflows/benchmark.yml`), started by
+  hand or weekly, never on pull requests: it runs a base ref and the
+  current commit on the same runner and compares them in the job summary.
+- [docs/performance.md](docs/performance.md) with the measured results
+  and tuning advice, and
+  [docs/performance-design.md](docs/performance-design.md) with the
+  method.
+
 ## [3.6.0] - 2026-12-20
 
 ### Added
@@ -425,7 +477,8 @@ dates; the entries are taken from the commit history of each tag.
   ARP spoofing, SYN flood and traffic anomaly detectors, SQLite event
   storage, the web dashboard, and a native desktop app launcher.
 
-[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.6.0...HEAD
+[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.7.0...HEAD
+[3.7.0]: https://github.com/Deipedra34/NetSentry/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/Deipedra34/NetSentry/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/Deipedra34/NetSentry/compare/v3.4.0...v3.5.0
 [3.4.0]: https://github.com/Deipedra34/NetSentry/compare/v3.3.0...v3.4.0
