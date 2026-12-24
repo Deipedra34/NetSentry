@@ -59,6 +59,32 @@ dates; the entries are taken from the commit history of each tag.
   [docs/performance-design.md](docs/performance-design.md) with the
   method.
 
+### Changed
+
+- Checking whether an address is public now remembers the answer for the
+  4,096 most recent addresses. On `benign_mix` the full pipeline went from
+  31,952 to 38,851 packets/s (+21.6%), on `many_hosts` from 25,086 to
+  28,820 (+14.9%); a flood of always-new sources is 2.5% slower (cache
+  misses). Apple M4, CPython 3.13.18.
+- Parsing address text now remembers the 4,096 most recent addresses.
+  After the change above, `benign_mix` went from 38,658 to 50,439
+  packets/s (+30.5%), `many_hosts` from 29,417 to 35,901 (+22.0%) and
+  `flood` from 22,052 to 30,327 (+37.5%). Same machine.
+- Both caches are bounded, and their answers are tested against the
+  uncached code, including every detector's events on recorded traffic.
+
+### Fixed
+
+- The ARP spoofing detector kept every source address it had ever seen,
+  and its alert cooldowns, without limit, so a flood of ARP replies from
+  random addresses grew its memory for as long as it lasted. Both tables
+  are now capped at 10,000 addresses, the least recently active forgotten
+  first, like the other detectors. Alerts are unchanged until more than
+  10,000 different addresses are seen.
+- The TLS anomaly detector's alert cooldowns grew the same way under
+  alerts from many spoofed sources; they are now capped at 10,000 sources
+  in the same way.
+
 ## [3.6.0] - 2026-12-20
 
 ### Added
