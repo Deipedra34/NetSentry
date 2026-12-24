@@ -11,6 +11,7 @@ import sys
 from typing import IO, List, Optional
 
 from benchmarks import registry
+from benchmarks.settings import SCALES, RunSettings, SettingsError, make_settings
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -22,7 +23,61 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", metavar="command")
     commands.required = True
     commands.add_parser("list", help="list the benchmarks").set_defaults(handler=_list)
+    run = commands.add_parser("run", help="run benchmarks and write a result file")
+    add_run_options(run)
+    run.set_defaults(handler=_run)
     return parser
+
+
+def add_run_options(parser: argparse.ArgumentParser) -> None:
+    """The options run and profile share."""
+    scale = parser.add_mutually_exclusive_group()
+    scale.add_argument("--quick", dest="scale", action="store_const", const="quick",
+                       help=f"short smoke run ({SCALES['quick'].packets} packets; under a minute)")
+    scale.add_argument("--full", dest="scale", action="store_const", const="full",
+                       help=f"large counts ({SCALES['full'].packets} packets, 1M database rows)")
+    parser.set_defaults(scale="default")
+    parser.add_argument("--profile", help="traffic profile for the pipeline, memory and latency benchmarks "
+                        "(default benign_mix)")
+    parser.add_argument("--seed", type=int, help="random seed (default fixed, printed in every result)")
+    parser.add_argument("--packets", type=int, help="packets per profile (overrides the scale)")
+    parser.add_argument("--hosts", type=int, help="distinct hosts (overrides the scale)")
+    parser.add_argument("--repetitions", type=int, help="timed repetitions per metric (default 5)")
+    parser.add_argument("--warmup", type=int, help="discarded warmup repetitions (default 1)")
+    parser.add_argument("--noisy-threshold", type=float, help="coefficient of variation above which a "
+                        "metric is flagged noisy (default 0.10)")
+    parser.add_argument("--event-share", type=float, help="share of attack packets (default 0.005)")
+    parser.add_argument("--only", action="append", default=[], metavar="NAME",
+                        help="run only this benchmark or group (repeatable; see `list`)")
+    parser.add_argument("--output-dir", help="where to write the result (default: a new temporary directory)")
+
+
+def settings_from(args: argparse.Namespace) -> RunSettings:
+    from benchmarks.traffic import PROFILES
+
+    if args.profile is not None and args.profile not in PROFILES:
+        raise SettingsError(f"unknown profile {args.profile!r}: use one of {', '.join(PROFILES)}")
+    return make_settings(
+        args.scale, profile=args.profile, seed=args.seed, packets=args.packets, hosts=args.hosts,
+        repetitions=args.repetitions, warmup=args.warmup, noisy_threshold=args.noisy_threshold,
+        event_share=args.event_share, only=tuple(args.only), output_dir=args.output_dir,
+    )
+
+
+def _run(args: argparse.Namespace, out: IO[str]) -> int:
+    from benchmarks.context import run_suite
+    from benchmarks.report import format_text
+
+    try:
+        settings = settings_from(args)
+        registry.select(settings.only)
+    except (SettingsError, ValueError) as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    result, path = run_suite(settings, out)
+    out.write("\n" + format_text(result))
+    out.write(f"\nResult written to {path}\n")
+    return 1 if result.errors or result.failed_checks else 0
 
 
 def _list(args: argparse.Namespace, out: IO[str]) -> int:
