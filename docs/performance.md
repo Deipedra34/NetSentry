@@ -106,3 +106,43 @@ depends on its size.
   DNS-heavy traffic, where it scores every query name.
 - Event counts are for the detector alone; in the pipeline, whitelists
   and cooldowns decide what is stored.
+
+## The full pipeline
+
+`DetectionEngine.handle_packet()` with every default detector, a real
+SQLite file and SIEM forwarding to in-memory transports, one core,
+200,000 packets per profile. The auto-blocker is a stub; notifications,
+threat intelligence, GeoIP, PCAP export and reports are off, as they are
+by default.
+
+| Profile | Packets/s | p95 | CPU µs/packet | Events stored | CV |
+|---|---:|---:|---:|---:|---:|
+| `benign_mix` | 33,634 | 34,484 | 28.9 | 1,257 | 3.6% |
+| `many_hosts` | 36,414 | 36,471 | 27.3 | 343 | 6.6% |
+| `scan_heavy` | 31,732 | 31,801 | 31.1 | 891 | 0.4% |
+| `tls_heavy` | 31,641 | 32,641 | 30.1 | 2,987 | 2.8% |
+| `flood` | 22,341 | 22,633 | 44.6 | 77 | 3.6% |
+| `ipv6_mix` | 9,986 | 10,014 | 99.8 | 217 | 0.3% |
+| `dns_heavy` | 5,376 | 5,637 | 155.8 | 55,253 | 2.6% |
+
+- `dns_heavy` is slow because it stores events: 55,253 of them, each
+  its own database commit of about 0.5 ms, which is most of its time.
+- `ipv6_mix` costs three times as much per packet as `benign_mix` with
+  few events. That was not profiled for this release; it is the first
+  place to look next.
+- `flood` is slower than normal traffic because every spoofed source
+  creates new entries in several detectors' tables.
+
+### Sustainable rate on one core
+
+The highest simulated packet rate at which processing used at most 90%
+of the simulated time in every repetition (method in
+[performance-design.md](performance-design.md#sustainable-packets-per-second)):
+**48,000 packets/s on `benign_mix`**, at a utilization of 0.886.
+
+It is higher than the 33,634 packets/s above because the search runs
+20,000 packets at a time, and detector tables are still small that
+early; the 200,000-packet figure includes their growth. For sizing a
+sensor, use the lower figure, and the parser's cost on top (above): one
+core that also has to parse every frame with Scapy handles roughly 5,000
+to 6,000 packets/s in total.
