@@ -32,6 +32,11 @@ def build_parser() -> argparse.ArgumentParser:
                       help="what to profile (default pipeline)")
     prof.add_argument("--top", type=int, default=25, help="functions listed per table (default 25)")
     prof.set_defaults(handler=_profile)
+    report = commands.add_parser("report", help="print a result file as a text or Markdown table")
+    report.add_argument("result", help="a result JSON file written by run")
+    report.add_argument("--format", choices=("text", "markdown"), default="text", help="default text")
+    report.add_argument("--output", help="also write the report to this file")
+    report.set_defaults(handler=_report)
     return parser
 
 
@@ -107,6 +112,24 @@ def _profile(args: argparse.Namespace, out: IO[str]) -> int:
     paths = profile(settings, args.target, out, top=args.top)
     out.write(paths["text"].read_text(encoding="utf-8"))
     out.write(f"\nProfile written to {paths['pstats']}\nSummary written to {paths['text']}\n")
+    return 0
+
+
+def _report(args: argparse.Namespace, out: IO[str]) -> int:
+    from pathlib import Path
+
+    from benchmarks.report import format_markdown, format_text
+    from benchmarks.results import ResultError, read_result
+
+    try:
+        result = read_result(Path(args.result))
+    except ResultError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    text = format_markdown(result) if args.format == "markdown" else format_text(result)
+    out.write(text)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
     return 0
 
 

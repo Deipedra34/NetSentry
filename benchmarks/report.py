@@ -84,3 +84,23 @@ def format_text(result: Result) -> str:
             lines.append("  ".join("-" * width for width in widths))
     footer = _footer(result)
     return "\n".join(lines + ([""] + footer if footer else [])) + "\n"
+
+
+def _md_cell(text: str) -> str:
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def format_markdown(result: Result) -> str:
+    """A Markdown table with the same columns, the machine and run in a
+    list above it, and the checks, errors and notes below."""
+    lines = [f"- {_md_cell(line)}" for line in header_lines(result)] + [""]
+    lines.append("| " + " | ".join(HEADER) + " |")
+    lines.append("|" + "|".join(["---", "---", "---:", "---:", "---:", "---"]) + "|")
+    for row in rows(result):
+        cells = [f"`{row[0]}`", *row[1:]]
+        lines.append("| " + " | ".join(_md_cell(cell) for cell in cells) + " |")
+    footer = _footer(result)
+    if footer:
+        lines.append("")
+        lines.extend(f"- {_md_cell(line)}" for line in footer)
+    return "\n".join(lines) + "\n"
