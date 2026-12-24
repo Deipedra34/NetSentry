@@ -1,0 +1,383 @@
+"""Deterministic synthetic traffic: PacketInfo objects built in memory.
+
+A TrafficGenerator with a given seed, host count and rate always produces
+the same packets in the same order, with simulated timestamps that start
+at a fixed epoch and never decrease. Nothing here sleeps, captures or
+sends anything; the addresses only ever exist in memory.
+
+The profiles and their shares are documented (and justified as
+assumptions) in docs/performance-design.md "Profiles"; tests check that
+the generated mix stays within tolerance of the tables below.
+"""
+
+from __future__ import annotations
+
+import bisect
+import hashlib
+import ipaddress
+import random
+from dataclasses import dataclass
+from typing import Callable, Dict, Iterator, List, Tuple
+
+from benchmarks import DEFAULT_SEED
+from src.packet_info import PacketInfo
+
+# the first simulated timestamp (2023-11-14 22:13:20 UTC)
+START_TIMESTAMP = 1_700_000_000.0
+# simulated packets per second: the mean of the exponential gaps
+DEFAULT_RATE = 2_000.0
+
+GATEWAY_IP = "10.0.0.1"
+GATEWAY_MAC = "02:00:00:00:00:01"
+SSH_SERVER = "10.0.0.22"
+SMB_SERVER = "10.0.0.45"
+DNS_RESOLVER = "10.0.0.53"
+NTP_SERVER = "10.0.0.123"
+# the first internal client is 10.0.4.0; 10.0.0.0/22 is for servers
+_CLIENT_OFFSET = 1024
+EXTERNAL_SERVER_COUNT = 256
+_EXTERNAL_PREFIXES = ((151, 101), (142, 250), (104, 16), (93, 184), (13, 107), (52, 96), (172, 217), (23, 45))
+BASE_DOMAINS = ("example.com", "example.org", "example.net", "corp.example", "cdn.example.com",
+                "api.example.org", "mail.example.net", "updates.example.com")
+_WORDS = ("www", "mail", "api", "cdn", "static", "login", "img", "news", "shop", "docs", "files", "app",
+          "auth", "portal", "video", "update", "edge", "assets", "search", "maps")
+
+Builder = Callable[["TrafficGenerator", float], PacketInfo]
+
+
+@dataclass(frozen=True)
+class Profile:
+    """A traffic mix: (kind, share) pairs whose shares add up to 1."""
+
+    name: str
+    description: str
+    mix: Tuple[Tuple[str, float], ...]
+
+    @property
+    def shares(self) -> Dict[str, float]:
+        totals: Dict[str, float] = {}
+        for kind, share in self.mix:
+            totals[kind] = totals.get(kind, 0.0) + share
+        return totals
+
+
+PROFILES: Dict[str, Profile] = {}
+KINDS: Dict[str, Builder] = {}
+
+
+def kind(name: str) -> Callable[[Builder], Builder]:
+    """Decorator: registers a packet builder under name."""
+
+    def decorate(builder: Builder) -> Builder:
+        KINDS[name] = builder
+        return builder
+
+    return decorate
+
+
+def add_profile(name: str, description: str, mix: List[Tuple[str, float]]) -> Profile:
+    """Registers a profile. Shares must be positive and add up to 1 (within
+    rounding), and every kind must have a builder."""
+    total = sum(share for _, share in mix)
+    if abs(total - 1.0) > 1e-9 or any(share <= 0 for _, share in mix):
+        raise ValueError(f"profile {name}: shares must be positive and add up to 1, not {total}")
+    missing = sorted({k for k, _ in mix} - set(KINDS))
+    if missing:
+        raise ValueError(f"profile {name}: no builder for {', '.join(missing)}")
+    profile = Profile(name, description, tuple(mix))
+    PROFILES[name] = profile
+    return profile
+
+
+def blend(*parts: Tuple[float, List[Tuple[str, float]]]) -> List[Tuple[str, float]]:
+    """A mix made of weighted parts, e.g. blend((0.5, scan), (0.5, BENIGN))."""
+    return [(k, weight * share) for weight, mix in parts for k, share in mix]
+
+
+def _ipv4(value: int) -> str:
+    return f"{(value >> 24) & 255}.{(value >> 16) & 255}.{(value >> 8) & 255}.{value & 255}"
+
+
+def _mac(value: int) -> str:
+    return "02:00:" + ":".join(f"{(value >> shift) & 255:02x}" for shift in (24, 16, 8, 0))
+
+
+class TrafficGenerator:
+    """Builds packets for a profile, deterministically.
+
+    seed fixes the sequence. hosts is how many internal hosts take part
+    (and, for many_hosts, how many distinct sources there are). rate is
+    the simulated packets per second; event_share the fraction of packets
+    that belong to attack bursts (see "Packets that trigger events").
+    """
+
+    def __init__(
+        self,
+        seed: int = DEFAULT_SEED,
+        hosts: int = 500,
+        rate: float = DEFAULT_RATE,
+        event_share: float = 0.0,
+        start: float = START_TIMESTAMP,
+    ) -> None:
+        if hosts < 1:
+            raise ValueError("hosts must be at least 1")
+        if rate <= 0:
+            raise ValueError("rate must be positive")
+        self.seed = seed
+        self.hosts = hosts
+        self.rate = rate
+        self.event_share = event_share
+        self.start = start
+        self.rng = random.Random(seed)  # nosec B311 - synthetic traffic, not security
+        self.servers = [
+            f"{a}.{b}.{index // 64}.{index % 64 + 1}"
+            for index in range(EXTERNAL_SERVER_COUNT)
+            for a, b in [_EXTERNAL_PREFIXES[index % len(_EXTERNAL_PREFIXES)]]
+        ]
+
+    # --- addresses ------------------------------------------------------
+
+    def client_index(self) -> int:
+        return self.rng.randrange(self.hosts)
+
+    @staticmethod
+    def client_ip(index: int) -> str:
+        return _ipv4((10 << 24) + _CLIENT_OFFSET + index)
+
+    @staticmethod
+    def client_mac(index: int) -> str:
+        return _mac(0x0A000000 + _CLIENT_OFFSET + index)
+
+    def server(self) -> str:
+        return self.servers[self.rng.randrange(len(self.servers))]
+
+    def ephemeral_port(self) -> int:
+        return self.rng.randrange(32768, 61000)
+
+    # --- sizes ------------------------------------------------------------
+
+    def data_size(self) -> int:
+        """A TCP data segment's frame size: bimodal, full-size or an ACK."""
+        roll = self.rng.random()
+        if roll < 0.50:
+            return 1514
+        if roll < 0.85:
+            return 66
+        return self.rng.randint(100, 1000)
+
+    # --- the sequence -------------------------------------------------------
+
+    def stream(self, profile: str, count: int) -> Iterator[Tuple[str, PacketInfo]]:
+        """(kind, packet) for count packets of profile, built one at a
+        time (for floods too large to keep in memory)."""
+        mix = PROFILES[profile].mix
+        kinds = [KINDS[name] for name, _ in mix]
+        names = [name for name, _ in mix]
+        cumulative: List[float] = []
+        total = 0.0
+        for _, share in mix:
+            total += share
+            cumulative.append(total)
+        rng = self.rng
+        now = self.start
+        for _ in range(count):
+            now += rng.expovariate(self.rate)
+            index = min(bisect.bisect_right(cumulative, rng.random() * total), len(kinds) - 1)
+            yield names[index], kinds[index](self, now)
+
+    def packets(self, profile: str, count: int) -> List[PacketInfo]:
+        """count packets of profile, as a list (pre-generated input for a
+        timed run)."""
+        return [packet for _, packet in self.stream(profile, count)]
+
+
+def generate(profile: str, count: int, seed: int = DEFAULT_SEED, hosts: int = 500,
+             event_share: float = 0.0, rate: float = DEFAULT_RATE) -> List[PacketInfo]:
+    """A fresh generator's packets: the same arguments give the same list."""
+    return TrafficGenerator(seed, hosts, rate=rate, event_share=event_share).packets(profile, count)
+
+
+def fingerprint(packets: List[PacketInfo]) -> str:
+    """SHA-256 over a canonical text form of every field of every packet:
+    equal fingerprints mean byte-identical sequences."""
+    digest = hashlib.sha256()
+    for packet in packets:
+        digest.update(repr(tuple(sorted(vars(packet).items()))).encode("utf-8"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def canonical_ipv6(value: int) -> str:
+    return str(ipaddress.IPv6Address(value))
+
+
+# --- packet kinds -------------------------------------------------------------
+
+
+def _tcp(gen: TrafficGenerator, now: float, src: str, dst: str, sport: int, dport: int, flags: str,
+         size: int, version: int = 4) -> PacketInfo:
+    return PacketInfo(
+        timestamp=now, src_ip=src, dst_ip=dst, protocol="TCP", src_port=sport, dst_port=dport,
+        tcp_flags=flags, length=size, ip_length=size - 14, ip_version=version,
+        hop_limit=64 if version == 6 else None,
+    )
+
+
+def _udp(now: float, src: str, dst: str, sport: int, dport: int, size: int, version: int = 4) -> PacketInfo:
+    return PacketInfo(
+        timestamp=now, src_ip=src, dst_ip=dst, protocol="UDP", src_port=sport, dst_port=dport,
+        length=size, ip_length=size - 14, ip_version=version, hop_limit=64 if version == 6 else None,
+    )
+
+
+def _web(gen: TrafficGenerator, now: float, port: int) -> PacketInfo:
+    client = gen.client_ip(gen.client_index())
+    server = gen.server()
+    sport = gen.ephemeral_port()
+    flags = "PA" if gen.rng.random() < 0.5 else "A"
+    if gen.rng.random() < 0.6:  # downloads outnumber uploads
+        return _tcp(gen, now, server, client, port, sport, flags, gen.data_size())
+    return _tcp(gen, now, client, server, sport, port, flags, gen.data_size())
+
+
+@kind("https")
+def _https(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return _web(gen, now, 443)
+
+
+@kind("http")
+def _http(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return _web(gen, now, 80)
+
+
+@kind("quic")
+def _quic(gen: TrafficGenerator, now: float) -> PacketInfo:
+    client = gen.client_ip(gen.client_index())
+    size = gen.rng.randint(1250, 1350) if gen.rng.random() < 0.6 else gen.rng.randint(80, 300)
+    if gen.rng.random() < 0.6:
+        return _udp(now, gen.server(), client, 443, gen.ephemeral_port(), size)
+    return _udp(now, client, gen.server(), gen.ephemeral_port(), 443, size)
+
+
+def short_name(gen: TrafficGenerator) -> str:
+    rng = gen.rng
+    return f"{_WORDS[rng.randrange(len(_WORDS))]}.{BASE_DOMAINS[rng.randrange(len(BASE_DOMAINS))]}"
+
+
+def _dns_query(now: float, client: str, qname: str, qtype: str, resolver: str = DNS_RESOLVER,
+               sport: int = 53000, version: int = 4) -> PacketInfo:
+    packet = _udp(now, client, resolver, sport, 53, min(70 + len(qname), 512), version)
+    packet.dns_qname = qname
+    packet.dns_qtype = qtype
+    return packet
+
+
+@kind("dns")
+def _dns(gen: TrafficGenerator, now: float) -> PacketInfo:
+    qtype = "A" if gen.rng.random() < 0.65 else "AAAA"
+    return _dns_query(now, gen.client_ip(gen.client_index()), short_name(gen), qtype,
+                      sport=gen.ephemeral_port())
+
+
+@kind("syn")
+def _syn(gen: TrafficGenerator, now: float) -> PacketInfo:
+    port = 443 if gen.rng.random() < 0.8 else 80
+    return _tcp(gen, now, gen.client_ip(gen.client_index()), gen.server(), gen.ephemeral_port(), port, "S", 74)
+
+
+JA3_POOL = tuple(hashlib.sha256(f"ja3-{index}".encode()).hexdigest()[:32] for index in range(50))
+# the fingerprints the benchmark's TLS blocklist lists (see suites)
+BLOCKED_JA3 = JA3_POOL[:1]
+
+
+def _client_hello(gen: TrafficGenerator, now: float, blocked_share: float) -> PacketInfo:
+    packet = _tcp(gen, now, gen.client_ip(gen.client_index()), gen.server(), gen.ephemeral_port(), 443, "PA",
+                  gen.rng.randint(517, 600))
+    if gen.rng.random() < blocked_share:
+        packet.tls_ja3 = BLOCKED_JA3[0]
+    else:
+        packet.tls_ja3 = JA3_POOL[1 + gen.rng.randrange(len(JA3_POOL) - 1)]
+    return packet
+
+
+@kind("tls_client_hello")
+def _tls_client_hello(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return _client_hello(gen, now, 0.0)
+
+
+@kind("ssh")
+def _ssh(gen: TrafficGenerator, now: float) -> PacketInfo:
+    client = gen.client_ip(gen.client_index())
+    size = gen.rng.randint(100, 300)
+    if gen.rng.random() < 0.5:
+        return _tcp(gen, now, SSH_SERVER, client, 22, gen.ephemeral_port(), "PA", size)
+    return _tcp(gen, now, client, SSH_SERVER, gen.ephemeral_port(), 22, "PA", size)
+
+
+@kind("smb")
+def _smb(gen: TrafficGenerator, now: float) -> PacketInfo:
+    client = gen.client_ip(gen.client_index())
+    size = gen.rng.randint(200, 1514)
+    if gen.rng.random() < 0.6:
+        return _tcp(gen, now, SMB_SERVER, client, 445, gen.ephemeral_port(), "PA", size)
+    return _tcp(gen, now, client, SMB_SERVER, gen.ephemeral_port(), 445, "PA", size)
+
+
+@kind("ntp")
+def _ntp(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return _udp(now, gen.client_ip(gen.client_index()), NTP_SERVER, 123, 123, 90)
+
+
+@kind("icmp_echo")
+def _icmp_echo(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return PacketInfo(timestamp=now, src_ip=gen.client_ip(gen.client_index()), dst_ip=gen.server(),
+                      protocol="ICMP", icmp_type=8, icmp_code=0, length=98, ip_length=84, ip_version=4)
+
+
+@kind("arp")
+def _arp(gen: TrafficGenerator, now: float) -> PacketInfo:
+    index = gen.client_index()
+    return PacketInfo(timestamp=now, src_ip=gen.client_ip(index), dst_ip=GATEWAY_IP,
+                      src_mac=gen.client_mac(index), dst_mac="00:00:00:00:00:00", protocol="ARP",
+                      is_arp=True, arp_op=1, length=60)
+
+
+IPV6_CLIENT_PREFIX = int(ipaddress.IPv6Address("fd12:3456:789a:1::"))
+IPV6_SERVERS = tuple(canonical_ipv6(int(ipaddress.IPv6Address("2a00:1450:4001:81a::")) + 0x2000 + index)
+                     for index in range(64))
+
+
+def ipv6_client(index: int) -> str:
+    return canonical_ipv6(IPV6_CLIENT_PREFIX + 0x1000 + index)
+
+
+@kind("https6")
+def _https6(gen: TrafficGenerator, now: float) -> PacketInfo:
+    client = ipv6_client(gen.client_index())
+    server = IPV6_SERVERS[gen.rng.randrange(len(IPV6_SERVERS))]
+    sport = gen.ephemeral_port()
+    size = gen.data_size()
+    if gen.rng.random() < 0.6:
+        packet = _tcp(gen, now, server, client, 443, sport, "A", size, version=6)
+    else:
+        packet = _tcp(gen, now, client, server, sport, 443, "PA", size, version=6)
+    packet.flow_label = gen.rng.getrandbits(20)
+    return packet
+
+
+BENIGN: List[Tuple[str, float]] = [
+    ("https", 0.40),
+    ("http", 0.08),
+    ("quic", 0.08),
+    ("dns", 0.14),
+    ("syn", 0.05),
+    ("tls_client_hello", 0.04),
+    ("ssh", 0.05),
+    ("smb", 0.05),
+    ("ntp", 0.02),
+    ("icmp_echo", 0.02),
+    ("arp", 0.02),
+    ("https6", 0.05),
+]
+
+add_profile("benign_mix", "typical enterprise mix: web, DNS, TLS, SSH, SMB, a bit of ICMP and ARP", BENIGN)

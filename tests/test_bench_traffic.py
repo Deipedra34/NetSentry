@@ -1,0 +1,88 @@
+"""Tests for the deterministic synthetic traffic (benchmarks/traffic.py)."""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import Dict
+
+import pytest
+
+from benchmarks import DEFAULT_SEED
+from benchmarks.traffic import PROFILES, TrafficGenerator, add_profile, fingerprint, generate
+
+SAMPLE = 20_000
+
+
+def composition(profile: str, count: int = SAMPLE, **kwargs: object) -> Dict[str, float]:
+    kinds = Counter(name for name, _ in TrafficGenerator(hosts=200, **kwargs).stream(profile, count))  # type: ignore[arg-type]
+    return {name: n / count for name, n in kinds.items()}
+
+
+def assert_mix(profile: str, tolerance: float = 0.015, **kwargs: object) -> None:
+    measured = composition(profile, **kwargs)
+    for name, share in PROFILES[profile].shares.items():
+        assert measured.get(name, 0.0) == pytest.approx(share, abs=tolerance), name
+
+
+def test_the_same_seed_gives_a_byte_identical_sequence() -> None:
+    first = generate("benign_mix", 3_000)
+    second = generate("benign_mix", 3_000)
+    assert fingerprint(first) == fingerprint(second)
+    assert [vars(p) for p in first] == [vars(p) for p in second]
+
+
+def test_different_seeds_differ() -> None:
+    assert fingerprint(generate("benign_mix", 500, seed=1)) != fingerprint(generate("benign_mix", 500, seed=2))
+
+
+def test_the_default_seed_is_used() -> None:
+    assert TrafficGenerator().seed == DEFAULT_SEED
+
+
+def test_timestamps_are_simulated_and_never_decrease() -> None:
+    packets = generate("benign_mix", 5_000, rate=1_000.0)
+    stamps = [p.timestamp for p in packets]
+    assert stamps == sorted(stamps)
+    assert stamps[0] > 1_700_000_000.0
+    # about count / rate simulated seconds, with no real time involved
+    assert stamps[-1] - stamps[0] == pytest.approx(5.0, rel=0.1)
+
+
+def test_stream_and_packets_agree() -> None:
+    streamed = [p for _, p in TrafficGenerator(seed=5).stream("benign_mix", 400)]
+    assert fingerprint(streamed) == fingerprint(TrafficGenerator(seed=5).packets("benign_mix", 400))
+
+
+def test_benign_mix_composition() -> None:
+    assert_mix("benign_mix")
+
+
+def test_benign_mix_sizes_are_bimodal() -> None:
+    sizes = Counter(p.length for p in generate("benign_mix", SAMPLE) if p.protocol == "TCP" and p.dst_port != 22)
+    tcp = sum(sizes.values())
+    assert sizes[1514] / tcp > 0.35
+    assert sizes[66] / tcp > 0.25
+    assert all(p.ip_length == p.length - 14 for p in generate("benign_mix", 200) if p.ip_version)
+
+
+def test_hosts_limit_the_internal_clients() -> None:
+    packets = TrafficGenerator(hosts=10).packets("benign_mix", 5_000)
+    clients = {
+        p.src_ip for p in packets
+        if p.src_ip and p.src_ip.startswith("10.0.") and int(p.src_ip.split(".")[2]) >= 4
+    }
+    assert 0 < len(clients) <= 10
+
+
+def test_profiles_must_add_up() -> None:
+    with pytest.raises(ValueError, match="add up to 1"):
+        add_profile("broken", "", [("https", 0.5)])
+    with pytest.raises(ValueError, match="no builder"):
+        add_profile("broken", "", [("nope", 1.0)])
+
+
+def test_bad_generator_arguments() -> None:
+    with pytest.raises(ValueError):
+        TrafficGenerator(hosts=0)
+    with pytest.raises(ValueError):
+        TrafficGenerator(rate=0)
