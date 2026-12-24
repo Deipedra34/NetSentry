@@ -693,3 +693,99 @@ def _attack_dns_tunnel(gen: TrafficGenerator, now: float) -> PacketInfo:
     """One of a burst of long, high-entropy TXT queries."""
     qname = f"{random_label(gen, 52, 60)}.{random_label(gen, 20, 30)}.t.example.net"
     return _dns_query(now, TUNNELING_HOSTS[gen.attacker], qname, "TXT", sport=gen.ephemeral_port())
+
+# --- spoofed floods against every detector's state (memory.bounded) ---------
+
+
+def random_mac(gen: TrafficGenerator) -> str:
+    return "02:" + ":".join(f"{gen.rng.randrange(256):02x}" for _ in range(5))
+
+
+def random_internal(gen: TrafficGenerator) -> str:
+    rng = gen.rng
+    return f"10.{rng.randrange(256)}.{rng.randrange(256)}.{rng.randrange(1, 255)}"
+
+
+@kind("arp_flood")
+def _arp_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return PacketInfo(timestamp=now, src_ip=random_internal(gen), dst_ip=GATEWAY_IP, src_mac=random_mac(gen),
+                      dst_mac="00:00:00:00:00:00", protocol="ARP", is_arp=True, arp_op=2, length=60)
+
+
+@kind("dns_flood")
+def _dns_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return _dns_query(now, spoofed_ipv4(gen), varied_name(gen), "A", sport=gen.ephemeral_port())
+
+
+@kind("brute_force_flood")
+def _brute_force_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return _tcp(gen, now, spoofed_ipv4(gen), random_internal(gen), gen.ephemeral_port(), 22, "S", 74)
+
+
+@kind("tls_flood")
+def _tls_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    packet = _client_hello(gen, now, 0.5)
+    packet.src_ip = spoofed_ipv4(gen)
+    return packet
+
+
+@kind("beacon_flood")
+def _beacon_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return _tcp(gen, now, random_internal(gen), spoofed_ipv4(gen), gen.ephemeral_port(),
+                gen.rng.randrange(1024, 65536), "S", 74)
+
+
+@kind("exfil_flood")
+def _exfil_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return _tcp(gen, now, random_internal(gen), spoofed_ipv4(gen), gen.ephemeral_port(), 443, "PA", 1514)
+
+
+@kind("dhcp_flood")
+def _dhcp_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    """A DHCP DISCOVER from a random MAC (starvation), or an OFFER from a
+    random server (rogue servers)."""
+    if gen.rng.random() < 0.8:
+        mac = random_mac(gen)
+        packet = _udp(now, "0.0.0.0", "255.255.255.255", 68, 67, 342)  # nosec B104 - a packet field
+        packet.src_mac, packet.dhcp_chaddr, packet.dhcp_message_type = mac, mac, "DISCOVER"
+        return packet
+    server = random_internal(gen)
+    packet = _udp(now, server, "255.255.255.255", 67, 68, 342)
+    packet.src_mac, packet.dhcp_message_type, packet.dhcp_server_id = random_mac(gen), "OFFER", server
+    return packet
+
+
+@kind("ndp_flood")
+def _ndp_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    target = canonical_ipv6(IPV6_CLIENT_PREFIX + gen.rng.getrandbits(64))
+    packet = _icmp6(now, target, "ff02::1", 136, 86, hop_limit=255)
+    mac = random_mac(gen)
+    packet.ndp_target, packet.ndp_lladdr, packet.src_mac = target, mac, mac
+    packet.ndp_override, packet.ndp_solicited = True, False
+    return packet
+
+
+@kind("ra_flood")
+def _ra_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    packet = _router_advertisement(gen, now)
+    packet.src_ip = canonical_ipv6(_LINK_LOCAL + gen.rng.getrandbits(64))
+    mac = random_mac(gen)
+    packet.src_mac = packet.ndp_lladdr = mac
+    return packet
+
+
+@kind("dhcpv6_flood")
+def _dhcpv6_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    packet = _udp(now, canonical_ipv6(_LINK_LOCAL + gen.rng.getrandbits(64)), "fe80::1000", 547, 546, 160,
+                  version=6)
+    packet.src_mac = random_mac(gen)
+    packet.dhcpv6_message_type = "ADVERTISE"
+    packet.dhcpv6_server_id = f"{gen.rng.getrandbits(96):024x}"
+    return packet
+
+
+SPOOFED_KINDS = ("syn_flood", "icmp_flood", "syn_flood6", "arp_flood", "dns_flood", "brute_force_flood",
+                 "tls_flood", "beacon_flood", "exfil_flood", "dhcp_flood", "ndp_flood", "ra_flood",
+                 "dhcpv6_flood")
+add_profile("spoofed_flood", "random sources against every detector's per-source state (memory.bounded)",
+            [(name, 1.0 / len(SPOOFED_KINDS)) for name in SPOOFED_KINDS])

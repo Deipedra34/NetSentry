@@ -281,6 +281,23 @@ addresses only ever exist in memory.
 | SYN flood from random addresses inside one public IPv6 /64 (the cheap rotation an attacker gets for free) | 20% |
 | `benign_mix` | 10% |
 
+**`spoofed_flood`**: used only by the bounded-memory check.
+
+- Every packet comes from a fresh random source, so each detector sees
+  as many distinct keys as there are packets.
+- Equal shares of thirteen kinds, one or more per detector: SYN, ICMP and
+  IPv6 SYN floods, ARP replies, DNS queries, SSH connection attempts,
+  TLS ClientHellos, small periodic flows, large outbound flows, DHCP
+  offers, NDP advertisements, router advertisements and DHCPv6 replies.
+- The check samples the size of every dict, set, list and deque a
+  detector holds at ten points during the flood.
+- A container with a cap (the detector's `MAX_*` constant) fails if it
+  goes above it.
+- A container without a cap fails if it is still growing by more than
+  5% (and more than 100 entries) between the halfway point and the end.
+- The failure message names the detector, the attribute and both sizes,
+  so an unbounded table cannot pass quietly.
+
 **`dns_heavy`**: 85% DNS queries, 15% `benign_mix`.
 
 - Name lengths: 70% short labels (3–12 characters), 20% medium (13–30),

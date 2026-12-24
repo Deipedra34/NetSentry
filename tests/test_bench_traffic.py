@@ -206,3 +206,12 @@ def test_attack_bursts_trigger_the_detectors() -> None:
     assert fired["PORT_SCAN"] > 0
     assert fired["BRUTE_FORCE"] > 0
     assert fired["DNS_TUNNEL"] > 0
+
+
+def test_spoofed_flood_uses_a_fresh_source_for_almost_every_packet() -> None:
+    from benchmarks.traffic import SPOOFED_KINDS
+
+    stream = list(TrafficGenerator(hosts=10).stream("spoofed_flood", 6_500))
+    assert {name for name, _ in stream} == set(SPOOFED_KINDS)
+    sources = {(p.src_ip, p.src_mac) for _, p in stream}
+    assert len(sources) > 0.95 * len(stream)
