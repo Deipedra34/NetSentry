@@ -35,3 +35,21 @@ standard deviation and every raw sample.
 
 The parser, not detection, is the limit: Scapy needs about five times
 longer per packet than the whole detection pipeline.
+
+## Parsing
+
+Raw Ethernet frames through `decode_frame()` (Scapy) and `parse_packet()`,
+50,000 frames per profile, already in memory.
+
+| Profile | Packets/s | µs/packet | p95 µs | CV |
+|---|---:|---:|---:|---:|
+| `benign_mix` | 6,846 | 146.1 | 148.1 | 0.8% |
+| `ipv6_mix` | 6,611 | 151.3 | 156.7 | 2.0% |
+| `dns_heavy` | 4,897 | 204.2 | 204.4 | 0.2% |
+| `tls_heavy` | 7,354 | 136.0 | 142.9 | 2.8% |
+
+- DNS is the slowest: Scapy builds a full object tree for every
+  question and record.
+- This is about five times the cost of everything that happens after
+  parsing (see the pipeline below). On a busy link, parsing is where a
+  NetSentry sensor runs out of time first.
