@@ -1,10 +1,12 @@
-"""The database: event insert throughput with the real schema and indexes.
+"""The database: event insert throughput with the real schema and indexes,
+and the dashboard's read queries on tables of 10k, 100k and 1M events.
 
 Database.log_event() is the only write path: it inserts and commits one
 event at a time (there is no batched path to compare it with). Inserts are
 measured on a file in the scratch directory (with the platform's normal
 fsync behavior) and in memory, which separates SQLite's own cost from the
-disk's.
+disk's. Reads go through the dashboard's JSON endpoints in Flask's test
+client (no socket), plus the reports' top-sources query.
 """
 
 from __future__ import annotations
@@ -13,11 +15,11 @@ import random
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
-from typing import List
+from typing import Any, Callable, Dict, List
 
 from benchmarks.context import BenchContext
 from benchmarks.registry import register
-from benchmarks.results import HIGHER_IS_BETTER
+from benchmarks.results import HIGHER_IS_BETTER, LOWER_IS_BETTER
 from src.database import Database, Event
 
 INSERT_EVENTS = 5_000
@@ -79,3 +81,60 @@ def insert(ctx: BenchContext) -> list:
                    description="Database.log_event, one INSERT and one commit per event")
     ctx.note("database.insert: log_event commits every event; NetSentry has no batched write path to compare")
     return []
+
+
+def read_queries(app: Any, database: Database, now: datetime) -> Dict[str, Callable[[], Any]]:
+    client = app.test_client()
+
+    def get(url: str) -> Callable[[], Any]:
+        def request() -> Any:
+            response = client.get(url)
+            if response.status_code != 200:
+                raise RuntimeError(f"{url} returned {response.status_code}")
+            return len(response.data)
+        return request
+
+    return {
+        "events_list": get("/api/events?limit=100"),
+        "stats": get("/api/stats"),
+        "timeline_24h": get("/api/stats/timeline?range=24h"),
+        "timeline_7d": get("/api/stats/timeline?range=7d"),
+        "distribution_24h": get("/api/stats/distribution?range=24h"),
+        "top_sources_7d": lambda: database.top_source_ips(now - SEED_SPAN, now, 10),
+    }
+
+
+QUERY_CALLS = 20
+
+
+def run_query(state: Any, query: Callable[[], Any], calls: int) -> Any:
+    result = None
+    for _ in range(calls):
+        result = query()
+    return result
+
+
+@register("database", "queries", "dashboard read queries at 10k, 100k (and 1M with --full) stored events")
+def queries(ctx: BenchContext) -> list:
+    from src.config import LiveStreamConfig
+    from src.web import create_app
+
+    now = datetime.now(timezone.utc)
+    for size in ctx.settings.database_sizes:
+        path = ctx.scratch / f"queries-{size}.db"
+        database = fresh_database(str(path))
+        try:
+            populate(database, synthetic_events(ctx.settings.seed, size, now))
+            app = create_app(database, disable_auth=True, live_stream_config=LiveStreamConfig(enabled=False))
+            for name, query in read_queries(app, database, now).items():
+                calls = QUERY_CALLS if size <= 100_000 else max(QUERY_CALLS // 4, 1)
+                timing = ctx.runner.measure(partial(run_query, query=query, calls=calls))
+                ctx.metric(f"database.query.{name}.{size}.ms", "ms", LOWER_IS_BETTER,
+                           timing.per_unit(calls, scale_ns=1_000_000),
+                           params={"stored_events": size, "query": name, "calls_per_repetition": calls},
+                           description="one dashboard request (or report query), Flask test client, no socket")
+        finally:
+            database.close()
+    return []
+
+
