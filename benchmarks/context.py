@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import tempfile
+import time
 import traceback
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -114,11 +115,14 @@ def run_suite(settings: RunSettings, out: IO[str], runner: Optional[Runner] = No
                     f"{settings.packets} packets, {settings.hosts} hosts")
         for benchmark in benchmarks:
             context.log(f"{benchmark.full_name} ...")
+            started = time.perf_counter()
             try:
                 benchmark.function(context)
             except Exception as exc:  # noqa: BLE001 - one broken benchmark must not hide the others
                 result.errors.append({"benchmark": benchmark.full_name, "error": f"{type(exc).__name__}: {exc}"})
                 context.log(traceback.format_exc().rstrip())
+            # how long it took, for choosing --only and scales (not a result)
+            context.log(f"{benchmark.full_name} took {time.perf_counter() - started:.1f} s")
     output_dir = settings.output_dir or Path(tempfile.mkdtemp(prefix="netsentry-bench-results-"))
     path = write_result(result, output_dir / result_name(settings, env, now or datetime.now(timezone.utc)))
     return result, path
