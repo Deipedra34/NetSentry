@@ -247,3 +247,25 @@ dashboard's refresh interval for the list (5 s by default) and the live
 stream's poll interval (`live_stream.poll_interval_ms`, 1 s by default).
 The spread (CV about 38%) is the events', not the measurement's: an
 event whose packet also updates large detector tables takes longer.
+
+## Plugins
+
+The full pipeline on `benign_mix` with trivial plugins (each
+`process_packet` returns `None`):
+
+| Plugins | Packets/s | CPU µs/packet | Plugin host alone, µs/packet |
+|---:|---:|---:|---:|
+| none | 34,629 | 28.2 | - |
+| 1 | 28,396 | 34.6 | 4.06 |
+| 5 | 24,963 | 39.3 | 6.90 |
+
+- The first plugin costs the most: every packet is turned into one
+  `PacketView` that all plugins share, then each call is timed for its
+  budget.
+- In the pipeline, 5 plugins cost about 11 µs per packet against 6.9 µs
+  for the host measured alone. The difference was not investigated
+  further.
+- A plugin that takes 2 ms per packet (simulated on the host's clock) is
+  disabled after exactly one budget window of 1,000 calls, and one that
+  raises on every packet after 11 errors (`max_errors` is 10). The
+  engine goes on in both cases.
