@@ -182,3 +182,51 @@ calls them (`top_sources_7d` calls the database directly), ms per call:
   sources 2.6 s, which the dashboard feels on every refresh.
 - The 1M rows are spread over 7 days, so the 24-hour queries cover about
   a seventh of them.
+
+## Memory
+
+**Python allocations** (`tracemalloc`) after 20,000 packets, with the
+garbage collector on, as in production:
+
+| What | Retained |
+|---|---:|
+| Full pipeline, `benign_mix` | 25.0 MB (peak 25.3 MB) |
+| `exfiltration`, `many_hosts` | 9.0 MB |
+| `port_scan`, `many_hosts` | 2.7 MB |
+| `dns_tunnel`, `many_hosts` | 2.2 MB |
+| `beaconing`, `many_hosts` | 1.9 MB |
+| `dos`, `many_hosts` | 0.8 MB |
+| `icmp`, `many_hosts` | 0.4 MB |
+| every other detector | under 0.1 MB |
+
+The whole benchmark process peaked at 2.4 GB resident (macOS
+`ru_maxrss`), almost all of it the benchmark's own data: the
+pre-generated 3,000,000-packet flood and the 1,000,000-row database.
+It says nothing about a running sensor; the figures above do.
+
+**Bounded memory under a spoofed flood.** Every detector was fed
+3,000,000 packets in which each packet comes from a new random source,
+and the size of each of its tables was sampled at 100 points:
+
+| Detector | Largest table | Peak entries | Cap |
+|---|---|---:|---:|
+| `PORT_SCAN` | `_ports_by_ip` | 10,000 | 10,000 |
+| `ARP_SPOOF` | `_bindings` | 10,000 | 10,000 |
+| `SYN_FLOOD` | `_syn_times` | 10,000 | 10,000 |
+| `TRAFFIC_ANOMALY` | `_window_ip_counts` | 17,248 | none (emptied every window) |
+| `DNS_TUNNEL` | `_query_times` | 10,000 | 10,000 |
+| `TLS_ANOMALY` | `_last_alert` | 10,000 | 10,000 |
+| `ML_ANOMALY` | `_windows._windows` | 10,000 | 10,000 |
+| `BRUTE_FORCE` | `_attempts` | 10,000 | 10,000 |
+| `ICMP` | `_echo_times` | 10,000 | 10,000 |
+| `DHCP` | `_clients_by_mac` | 10,000 | 10,000 |
+| `BEACONING` | `_tracks` | 10,000 | 10,000 |
+| `DATA_EXFILTRATION` | `_hosts` | 10,000 | 10,000 |
+| `NDP_SPOOF` | `_bindings` | 10,000 | 10,000 |
+| `ROGUE_RA` | `_cooldown._last` | 10,000 | 10,000 |
+| `ROGUE_DHCPV6_SERVER` | `_cooldown._last` | 10,000 | 10,000 |
+
+No table grew past its cap, and no table without a cap kept growing.
+The two tables that did grow without limit before this release (the
+ARP spoofing detector's bindings and the TLS anomaly detector's
+cooldowns) are now capped; see the CHANGELOG.
