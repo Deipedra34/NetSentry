@@ -69,6 +69,11 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seed", type=int, help="random seed (default fixed, printed in every result)")
     parser.add_argument("--packets", type=int, help="packets per profile (overrides the scale)")
     parser.add_argument("--hosts", type=int, help="distinct hosts (overrides the scale)")
+    parser.add_argument("--parse-packets", type=int, help="frames per profile for the parser (overrides the scale)")
+    parser.add_argument("--insert-events", type=int, help="events for the database insert benchmark "
+                        "(overrides the scale)")
+    parser.add_argument("--flood-packets", type=int, help="spoofed packets for the bounded-memory check "
+                        "(overrides the scale)")
     parser.add_argument("--repetitions", type=int, help="timed repetitions per metric (default 5)")
     parser.add_argument("--warmup", type=int, help="discarded warmup repetitions (default 1)")
     parser.add_argument("--noisy-threshold", type=float, help="coefficient of variation above which a "
@@ -87,6 +92,7 @@ def settings_from(args: argparse.Namespace) -> RunSettings:
         raise SettingsError(f"unknown profile {args.profile!r}: use one of {', '.join(PROFILES)}")
     return make_settings(
         args.scale, profile=args.profile, seed=args.seed, packets=args.packets, hosts=args.hosts,
+        parse_packets=args.parse_packets, insert_events=args.insert_events, flood_packets=args.flood_packets,
         repetitions=args.repetitions, warmup=args.warmup, noisy_threshold=args.noisy_threshold,
         event_share=args.event_share, only=tuple(args.only), output_dir=args.output_dir, pcap=args.pcap,
     )

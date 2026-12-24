@@ -131,3 +131,15 @@ def test_text_report_marks_noise_errors_and_failures() -> None:
     assert "noisy" in text and "1 outlier" in text
     assert "[FAIL] memory.x: grew" in text and "[ERROR] a.b: boom" in text
     assert "(uncommitted changes)" in text and "Test CPU" in text
+
+
+def test_scale_counts_can_be_overridden(fake_suite: None, tmp_path: Path) -> None:
+    out = io.StringIO()
+    code = cli.main(["run", "--quick", "--packets", "40", "--parse-packets", "20", "--insert-events", "30",
+                     "--flood-packets", "1300", "--repetitions", "1", "--warmup", "0", "--only", "demo.count",
+                     "--output-dir", str(tmp_path)], out=out)
+    assert code == 0, out.getvalue()
+    [path] = tmp_path.glob("*.json")
+    settings = json.loads(path.read_text(encoding="utf-8"))["settings"]
+    assert (settings["parse_packets"], settings["insert_events"], settings["flood_packets"]) == (20, 30, 1300)
+    assert cli.main(["run", "--quick", "--flood-packets", "1", "--only", "demo.count"], io.StringIO()) == 2
