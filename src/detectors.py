@@ -659,6 +659,9 @@ class TLSAnomalyDetector(Detector):
     """
 
     name = "TLS_ANOMALY"
+    # Bound on the alert cooldown table: certificates and ClientHellos from
+    # random spoofed sources must not grow it without limit.
+    MAX_TRACKED_SOURCES = 10_000
 
     def __init__(
         self,
@@ -703,7 +706,7 @@ class TLSAnomalyDetector(Detector):
         if self._on_cooldown(packet.src_ip, packet.timestamp):
             return None
 
-        self._last_alert[packet.src_ip] = packet.timestamp
+        _remember_alert(self._last_alert, packet.src_ip, packet.timestamp, self.MAX_TRACKED_SOURCES)
         details = f"JA3 fingerprint {packet.tls_ja3} matches known-malicious blocklist"
         return Event(
             event_type=self.name,
@@ -742,7 +745,7 @@ class TLSAnomalyDetector(Detector):
         if self._on_cooldown(packet.src_ip, packet.timestamp):
             return None
 
-        self._last_alert[packet.src_ip] = packet.timestamp
+        _remember_alert(self._last_alert, packet.src_ip, packet.timestamp, self.MAX_TRACKED_SOURCES)
         details = "Suspicious TLS certificate -- " + "; ".join(signals)
         return Event(
             event_type=self.name,

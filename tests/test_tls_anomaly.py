@@ -370,3 +370,40 @@ def test_ipv6_self_signed_certificate_and_cooldown(tmp_path: Path) -> None:
     again = detector.process_packet(tls_packet(now.timestamp() + 5, src_ip="2a00:1450::5", **kwargs))  # type: ignore[arg-type]
     assert len(first) == 1 and "self-signed" in first[0].details
     assert again == []
+
+
+BAD_JA3 = "deadbeefdeadbeefdeadbeefdeadbeef"
+
+
+def test_cooldown_table_stays_bounded_under_a_spoofed_flood(tmp_path: Path) -> None:
+    detector = TLSAnomalyDetector(ja3_blocklist_path=_blocklist(tmp_path, BAD_JA3))
+    detector.MAX_TRACKED_SOURCES = 40
+    for i in range(400):
+        assert detector.process_packet(tls_packet(float(i), src_ip=f"10.1.{i // 200}.{i % 200}", ja3=BAD_JA3))
+    assert len(detector._last_alert) == 40
+
+
+def test_a_recent_alert_still_holds_its_cooldown(tmp_path: Path) -> None:
+    detector = TLSAnomalyDetector(ja3_blocklist_path=_blocklist(tmp_path, BAD_JA3), cooldown=60.0)
+    detector.MAX_TRACKED_SOURCES = 5
+    for i in range(20):
+        detector.process_packet(tls_packet(float(i), src_ip=f"10.1.0.{i}", ja3=BAD_JA3))
+    assert detector.process_packet(tls_packet(21.0, src_ip="10.1.0.19", ja3=BAD_JA3)) == []
+    # an evicted source alerts again: the cost of the bound, only past 10,000 sources
+    assert detector.process_packet(tls_packet(21.0, src_ip="10.1.0.0", ja3=BAD_JA3))
+
+
+def test_below_the_cap_alerts_match_the_unbounded_reference(tmp_path: Path) -> None:
+    """Same events as the old unbounded cooldown table while fewer sources are seen."""
+    detector = TLSAnomalyDetector(ja3_blocklist_path=_blocklist(tmp_path, BAD_JA3), cooldown=10.0)
+    packets = [tls_packet(float(i), src_ip=f"10.2.0.{i % 25}", ja3=BAD_JA3 if i % 4 else "00" * 16)
+               for i in range(300)]
+    got = [(p.timestamp, p.src_ip) for p in packets if detector.process_packet(p)]
+    last: dict = {}
+    want = []
+    for p in packets:
+        if p.tls_ja3 != BAD_JA3 or p.timestamp - last.get(p.src_ip, float("-inf")) < 10.0:
+            continue
+        last[p.src_ip] = p.timestamp
+        want.append((p.timestamp, p.src_ip))
+    assert got == want and got
