@@ -3492,7 +3492,7 @@ example), run the command next to each target directly:
 | Target | Command | What it checks |
 |---|---|---|
 | `make test` | `python -m pytest -q` | the test suite |
-| `make coverage` | `python -m pytest -q --cov --cov-report=term --cov-report=xml` | the tests with branch coverage; fails below 93% |
+| `make coverage` | `python -m pytest -q --cov --cov-report=term --cov-report=xml` | the tests with branch coverage; fails below 94% |
 | `make lint` | `python -m ruff check .` | pycodestyle, pyflakes, import order, bugbear and pyupgrade rules |
 | `make typecheck` | `python -m mypy` | types in `src/`, `main.py` and `benchmarks/` |
 | `make security` | `python -m bandit -q -c pyproject.toml -r src main.py scripts docker benchmarks` | common security mistakes |
@@ -3516,7 +3516,7 @@ workflow's own `GITHUB_TOKEN`.
   - ruff, mypy, bandit and pip-audit;
   - the test suite on Python 3.10, 3.11, 3.12, 3.13 and 3.14 on Linux, and
     on 3.10 and 3.14 on Windows;
-  - a coverage run that uploads `coverage.xml` and fails below 93%;
+  - a coverage run that uploads `coverage.xml` and fails below 94%;
   - the version consistency check and actionlint for the workflow files;
   - the Docker image build and a smoke test: the container is started in
     dashboard-only mode (`--web-only`, no added capabilities) until its
