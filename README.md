@@ -3388,6 +3388,53 @@ the threat model and design.
 
 ---
 
+## Performance
+
+NetSentry processes packets on one thread. A benchmark suite in
+`benchmarks/` measures each stage on deterministic synthetic traffic,
+with no capture, no firewall changes and no network access:
+
+```bash
+python -m benchmarks run --quick          # under a minute
+python -m benchmarks run --full           # the published numbers (about 30 minutes)
+python -m benchmarks profile --quick      # where the time goes (cProfile)
+python -m benchmarks compare A.json B.json
+```
+
+Each run writes a JSON result with the machine and the raw samples, and
+a text and Markdown report beside it. `make bench-quick`, `bench`,
+`bench-full`, `bench-profile` and `bench-compare` do the same.
+
+Measured on an Apple M4 (10 cores), macOS 27.3 arm64, CPython 3.13.18,
+`--full`, seed 20261224:
+
+| What | Result |
+|---|---|
+| Full pipeline, all default detectors, `benign_mix` | 33,634 packets/s on one core |
+| Scapy parsing of raw frames, `benign_mix` | 6,846 packets/s |
+| Database insert (one commit per event) | 2,100 events/s |
+| Dashboard event list, 1,000,000 stored events | 0.8 ms |
+| Packet to event in `/api/events` (median) | 0.83 ms |
+| Every detector's tables under a 3,000,000-packet spoofed flood | at or below their 10,000-entry caps |
+
+Tuning, in order of effect:
+
+- Scapy's parsing, not detection, is the limit on a busy link: size a
+  sensor by the parsing figure.
+- Turn off detectors you don't need; `exfiltration`, `port_scan` and a
+  large ML model cost the most.
+- Whitelist busy trusted sources: they skip detection.
+- Prune old events if the dashboard is slow: its counts and timelines
+  grow with the table.
+- Keep plugins few and cheap: the first one costs about 6 µs per packet.
+
+**More:** [docs/performance.md](docs/performance.md) has every table, the
+limits of these numbers and a safe recipe for measuring capture on your
+own network; [docs/performance-design.md](docs/performance-design.md) the
+method.
+
+---
+
 ## Testing
 
 The full test suite runs entirely offline against synthetic packet data —
