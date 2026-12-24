@@ -3530,6 +3530,13 @@ workflow's own `GITHUB_TOKEN`.
 - **CodeQL** (`.github/workflows/codeql.yml`): code scanning of the Python
   code on pushes, pull requests and weekly. Findings appear under the
   repository's Security tab.
+- **Benchmarks** (`.github/workflows/benchmark.yml`), started by hand
+  (with an optional `base_ref`) or weekly on Mondays, never on pull
+  requests and never a required check: the benchmarks on a base commit
+  (by default the latest release tag) and on the current one, on the same
+  runner, compared in the job summary and uploaded as an artifact. Shared
+  runners are noisy, so treat a regression there as a hint to measure
+  locally.
 - **Release** (`.github/workflows/release.yml`): see below.
 
 ### Releases and the Docker image
