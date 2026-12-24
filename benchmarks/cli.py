@@ -37,6 +37,16 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--format", choices=("text", "markdown"), default="text", help="default text")
     report.add_argument("--output", help="also write the report to this file")
     report.set_defaults(handler=_report)
+    comp = commands.add_parser("compare", help="compare two result files of the same settings")
+    comp.add_argument("base", help="result A (the baseline)")
+    comp.add_argument("head", help="result B (the change)")
+    comp.add_argument("--tolerance", type=float, default=0.10,
+                      help="relative median change still counted as unchanged (default 0.10)")
+    comp.add_argument("--fail-on-regression", action="store_true",
+                      help="exit 1 if a metric regressed with neither side noisy")
+    comp.add_argument("--format", choices=("text", "markdown"), default="text", help="default text")
+    comp.add_argument("--output", help="also write the comparison to this file")
+    comp.set_defaults(handler=_compare)
     return parser
 
 
@@ -130,6 +140,31 @@ def _report(args: argparse.Namespace, out: IO[str]) -> int:
     out.write(text)
     if args.output:
         Path(args.output).write_text(text, encoding="utf-8")
+    return 0
+
+
+def _compare(args: argparse.Namespace, out: IO[str]) -> int:
+    from pathlib import Path
+
+    from benchmarks import compare
+    from benchmarks.results import ResultError, read_result
+
+    if not 0 <= args.tolerance < 10:
+        out.write("error: --tolerance must be from 0 to 10 (a fraction: 0.10 is 10%)\n")
+        return 2
+    try:
+        comparison = compare.compare(read_result(Path(args.base)), read_result(Path(args.head)), args.tolerance)
+    except (ResultError, compare.NotComparable) as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    formatter = compare.format_markdown if args.format == "markdown" else compare.format_text
+    text = formatter(comparison, args.tolerance)
+    out.write(text)
+    if args.output:
+        Path(args.output).write_text(text, encoding="utf-8")
+    if args.fail_on_regression and comparison.failing:
+        out.write(f"{len(comparison.failing)} metric(s) regressed beyond the tolerance\n")
+        return 1
     return 0
 
 
