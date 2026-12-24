@@ -12,7 +12,7 @@ from benchmarks.suites import database
 
 
 def test_insert_benchmark(tmp_path: Path) -> None:
-    settings = make_settings("quick", packets=50, repetitions=1, warmup=0, only=("database.insert",),
+    settings = make_settings("quick", insert_events=50, repetitions=1, warmup=0, only=("database.insert",),
                              output_dir=tmp_path)
     result, _ = run_suite(settings, io.StringIO())
     assert result.errors == []

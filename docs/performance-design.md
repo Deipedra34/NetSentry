@@ -180,17 +180,22 @@ A value that can't be found is recorded as `null`, never guessed.
 
 ### Scale
 
-| Scale | Packets | Parsed frames | Distinct hosts | Database sizes | Flood packets | Meant for |
-|---|---|---|---|---|---|---|
-| `--quick` | 5,000 | 1,000 | 500 | 10k | 200,000 | CI and tests; finishes in under a minute |
-| default | 50,000 | 10,000 | 5,000 | 10k, 100k | 1,000,000 | a laptop, a few minutes |
-| `--full` | 200,000 | 50,000 | 50,000 | 10k, 100k, 1M | 3,000,000 | careful measurements, much longer |
+| Scale | Packets | Parsed frames | Distinct hosts | Inserted events | Database sizes | Flood packets | Meant for |
+|---|---|---|---|---|---|---|---|
+| `--quick` | 5,000 | 500 | 500 | 1,000 | 10k | 150,000 | CI and tests; finishes in under a minute |
+| default | 50,000 | 10,000 | 5,000 | 5,000 | 10k, 100k | 1,000,000 | a laptop, a few minutes |
+| `--full` | 200,000 | 50,000 | 50,000 | 20,000 | 10k, 100k, 1M | 3,000,000 | careful measurements, much longer |
 
 - **Packets** is the count per profile for the detector, pipeline, memory
   and latency benchmarks.
 - **Parsed frames** is the count per profile for the sniffer benchmark.
   Scapy's dissection is two orders of magnitude slower than detection, so
   it uses fewer packets. The count is recorded with every metric.
+- **Inserted events** is the count for the database insert benchmark.
+  Each insert is its own transaction on a real file, so it is slow per
+  event by design.
+- The quick flood (150,000 packets over 13 kinds) still gives every
+  detector more distinct sources than its 10,000-entry cap.
 
 `--packets` and `--hosts` override the scale's counts.
 

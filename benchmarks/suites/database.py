@@ -22,7 +22,6 @@ from benchmarks.registry import register
 from benchmarks.results import HIGHER_IS_BETTER, LOWER_IS_BETTER
 from src.database import Database, Event
 
-INSERT_EVENTS = 5_000
 EVENT_TYPES = ("PORT_SCAN", "SYN_FLOOD", "DNS_TUNNEL", "BRUTE_FORCE", "ICMP_FLOOD", "TLS_ANOMALY", "BEACONING",
                "DATA_EXFILTRATION", "TRAFFIC_ANOMALY", "ARP_SPOOF")
 SEED_SPAN = timedelta(days=7)
@@ -70,7 +69,7 @@ def populate(database: Database, events: List[Event]) -> None:
 
 @register("database", "insert", "event insert throughput with the real schema (Database.log_event)")
 def insert(ctx: BenchContext) -> list:
-    count = min(ctx.settings.packets, INSERT_EVENTS)
+    count = ctx.settings.insert_events
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     events = synthetic_events(ctx.settings.seed, count, now)
     for label, path in (("file", str(ctx.scratch / "insert.db")), ("memory", ":memory:")):

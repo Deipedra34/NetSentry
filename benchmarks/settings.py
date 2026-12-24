@@ -30,15 +30,18 @@ class Scale:
     # Scapy dissection is far slower than detection, so the parsing
     # benchmark uses fewer packets per profile
     parse_packets: int
+    # events written one by one in the database insert benchmark (each
+    # is its own transaction, so a few thousand already take seconds)
+    insert_events: int
 
 
 SCALES: Dict[str, Scale] = {
-    "quick": Scale("quick", packets=5_000, hosts=500, database_sizes=(10_000,), flood_packets=200_000,
-                   parse_packets=1_000),
+    "quick": Scale("quick", packets=5_000, hosts=500, database_sizes=(10_000,), flood_packets=150_000,
+                   parse_packets=500, insert_events=1_000),
     "default": Scale("default", packets=50_000, hosts=5_000, database_sizes=(10_000, 100_000),
-                     flood_packets=1_000_000, parse_packets=10_000),
+                     flood_packets=1_000_000, parse_packets=10_000, insert_events=5_000),
     "full": Scale("full", packets=200_000, hosts=50_000, database_sizes=(10_000, 100_000, 1_000_000),
-                  flood_packets=3_000_000, parse_packets=50_000),
+                  flood_packets=3_000_000, parse_packets=50_000, insert_events=20_000),
 }
 
 DEFAULT_PROFILE = "benign_mix"
@@ -55,12 +58,13 @@ LIMITS: Dict[str, Tuple[float, float]] = {
     "hosts": (1, 10_000_000),
     "flood_packets": (10, 100_000_000),
     "parse_packets": (10, 10_000_000),
+    "insert_events": (10, 10_000_000),
     "repetitions": (1, 1_000),
     "warmup": (0, 100),
     "noisy_threshold": (0.001, 10.0),
     "event_share": (0.0, 0.5),
 }
-_WHOLE = {"packets", "hosts", "flood_packets", "parse_packets", "repetitions", "warmup"}
+_WHOLE = {"packets", "hosts", "flood_packets", "parse_packets", "insert_events", "repetitions", "warmup"}
 
 
 @dataclass(frozen=True)
@@ -73,6 +77,7 @@ class RunSettings:
     database_sizes: Tuple[int, ...] = SCALES["default"].database_sizes
     flood_packets: int = SCALES["default"].flood_packets
     parse_packets: int = SCALES["default"].parse_packets
+    insert_events: int = SCALES["default"].insert_events
     profile: str = DEFAULT_PROFILE
     seed: int = DEFAULT_SEED
     repetitions: int = DEFAULT_REPETITIONS
@@ -124,6 +129,7 @@ def make_settings(scale: str = "default", **overrides: Any) -> RunSettings:
         "database_sizes": preset.database_sizes,
         "flood_packets": preset.flood_packets,
         "parse_packets": preset.parse_packets,
+        "insert_events": preset.insert_events,
     }
     values.update({key: value for key, value in overrides.items() if value is not None})
     for name, (low, high) in LIMITS.items():

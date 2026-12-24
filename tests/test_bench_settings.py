@@ -14,6 +14,9 @@ def test_presets_grow_from_quick_to_full() -> None:
     quick, default, full = SCALES["quick"], SCALES["default"], SCALES["full"]
     assert quick.packets < default.packets < full.packets
     assert quick.flood_packets < default.flood_packets < full.flood_packets
+    assert quick.insert_events < default.insert_events < full.insert_events
+    # the quick flood still gives each of the 13 flood kinds more sources than a 10,000 cap
+    assert quick.flood_packets / 13 > 10_000
     assert full.database_sizes == (10_000, 100_000, 1_000_000)
     assert full.flood_packets >= 2_000_000  # "several million" spoofed packets
 
