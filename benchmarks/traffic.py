@@ -134,6 +134,8 @@ class TrafficGenerator:
             for index in range(EXTERNAL_SERVER_COUNT)
             for a, b in [_EXTERNAL_PREFIXES[index % len(_EXTERNAL_PREFIXES)]]
         ]
+        # per scanner: [target index, next port] (see the "scan" kind)
+        self.scan_state: List[List[int]] = [[index, 1] for index in range(10)]
 
     # --- addresses ------------------------------------------------------
 
@@ -381,3 +383,53 @@ BENIGN: List[Tuple[str, float]] = [
 ]
 
 add_profile("benign_mix", "typical enterprise mix: web, DNS, TLS, SSH, SMB, a bit of ICMP and ARP", BENIGN)
+
+# --- scans and floods -------------------------------------------------------
+
+SCANNERS = tuple(f"198.51.100.{100 + index}" for index in range(10))
+SCAN_TARGETS = 64
+FLOOD_TARGET = "10.0.0.80"
+FLOOD_TARGET6 = "fd12:3456:789a:1::80"
+# one public IPv6 /64: an attacker gets 2**64 source addresses in it for free
+FLOOD_PREFIX6 = int(ipaddress.IPv6Address("2606:4700:10:1::"))
+
+
+@kind("scan")
+def _scan(gen: TrafficGenerator, now: float) -> PacketInfo:
+    """A SYN from one of the scanners; each walks ports 1..65535 upward on
+    one target, then moves to the next target."""
+    state = gen.scan_state
+    scanner = gen.rng.randrange(len(SCANNERS))
+    target, port = state[scanner]
+    state[scanner] = [target, port + 1] if port < 65535 else [(target + 1) % SCAN_TARGETS, 1]
+    return _tcp(gen, now, SCANNERS[scanner], gen.client_ip(target % gen.hosts), 40000 + scanner, port, "S", 60)
+
+
+def spoofed_ipv4(gen: TrafficGenerator) -> str:
+    """A random public IPv4 address (first octet 11-99: no private,
+    loopback, shared or link-local ranges)."""
+    rng = gen.rng
+    return f"{rng.randint(11, 99)}.{rng.randrange(256)}.{rng.randrange(256)}.{rng.randrange(1, 255)}"
+
+
+@kind("syn_flood")
+def _syn_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return _tcp(gen, now, spoofed_ipv4(gen), FLOOD_TARGET, gen.rng.randrange(1024, 65536), 80, "S", 60)
+
+
+@kind("icmp_flood")
+def _icmp_flood(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return PacketInfo(timestamp=now, src_ip=spoofed_ipv4(gen), dst_ip=FLOOD_TARGET, protocol="ICMP",
+                      icmp_type=8, icmp_code=0, length=98, ip_length=84, ip_version=4)
+
+
+@kind("syn_flood6")
+def _syn_flood6(gen: TrafficGenerator, now: float) -> PacketInfo:
+    source = canonical_ipv6(FLOOD_PREFIX6 + gen.rng.getrandbits(64))
+    return _tcp(gen, now, source, FLOOD_TARGET6, gen.rng.randrange(1024, 65536), 443, "S", 74, version=6)
+
+
+add_profile("scan_heavy", "many distinct destination ports: 10 scanners walking ports across hosts",
+            blend((0.5, [("scan", 1.0)]), (0.5, BENIGN)))
+add_profile("flood", "SYN and ICMP floods from spoofed sources, and a cheap IPv6 /64 rotation",
+            blend((1.0, [("syn_flood", 0.45), ("icmp_flood", 0.25), ("syn_flood6", 0.20)]), (0.1, BENIGN)))

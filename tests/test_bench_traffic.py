@@ -86,3 +86,25 @@ def test_bad_generator_arguments() -> None:
         TrafficGenerator(hosts=0)
     with pytest.raises(ValueError):
         TrafficGenerator(rate=0)
+
+
+def test_scan_heavy_composition_and_port_spread() -> None:
+    assert_mix("scan_heavy")
+    packets = generate("scan_heavy", 10_000)
+    scans = [p for p in packets if p.src_ip and p.src_ip.startswith("198.51.100.")]
+    by_scanner: Dict[str, set] = {}
+    for packet in scans:
+        assert packet.tcp_flags == "S"
+        by_scanner.setdefault(packet.src_ip or "", set()).add(packet.dst_port)
+    assert len(by_scanner) == 10
+    assert min(len(ports) for ports in by_scanner.values()) > 300
+
+
+def test_flood_composition_and_spoofed_sources() -> None:
+    assert_mix("flood")
+    packets = generate("flood", 10_000)
+    v4 = [p for p in packets if p.dst_ip == "10.0.0.80"]
+    assert len({p.src_ip for p in v4}) > 0.99 * len(v4)
+    v6 = [p for p in packets if p.dst_ip == "fd12:3456:789a:1::80"]
+    assert v6 and all(p.src_ip and p.src_ip.startswith("2606:4700:10:1:") for p in v6)
+    assert len({p.src_ip for p in v6}) > 0.99 * len(v6)
