@@ -297,3 +297,36 @@ open client, CPU time per delivered event:
 
 Each event is read and serialized once per poll and only queued per
 client, so more clients cost little more in total.
+
+## Optimizations in this release
+
+`python -m benchmarks profile --quick` on the full pipeline showed two
+hotspots. Both were fixed in their own commit, with a test that checks
+the answers against the old code; the numbers are the pipeline benchmark
+at 20,000 packets, 7 repetitions, median packets/s on the same machine.
+
+| Change | `benign_mix` | `many_hosts` | `flood` |
+|---|---:|---:|---:|
+| Public-address answers cached for the 4,096 most recent addresses | 31,952 to 38,851 (+21.6%) | 25,086 to 28,820 (+14.9%) | 21,923 to 21,381 (-2.5%) |
+| Parsed address objects cached for the 4,096 most recent strings | 38,658 to 50,439 (+30.5%) | 29,417 to 35,901 (+22.0%) | 22,052 to 30,327 (+37.5%) |
+
+- About a third of the pipeline's time went to `ipaddress`: turning the
+  same address strings into objects again and again, and walking the
+  list of special-purpose networks in `is_global` for the same few
+  hundred addresses.
+- Both caches are bounded LRU caches, so a flood of always-new spoofed
+  sources costs a cache miss, never memory. The first cache alone made
+  such a flood 2.5% slower; with the second, the flood is faster too.
+- The 20,000-packet runs above are shorter than the full scale, so their
+  absolute numbers are higher than the tables in this document (see
+  "Limits" below).
+
+Looked at and left alone:
+
+- Scapy's dissection is the largest single cost, but it belongs to Scapy;
+  replacing it would mean a native or hand-written parser.
+- Database inserts are bound by one commit per event, which is what
+  makes every stored event durable. Batching commits would change that
+  guarantee, so it was not done.
+- The detectors' own Python code showed no single hotspot worth a change
+  that would keep its behavior identical.
