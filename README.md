@@ -3396,7 +3396,7 @@ with no capture, no firewall changes and no network access:
 
 ```bash
 python -m benchmarks run --quick          # under a minute
-python -m benchmarks run --full           # the published numbers (about 30 minutes)
+python -m benchmarks run --full           # the published numbers (about 35 minutes here)
 python -m benchmarks profile --quick      # where the time goes (cProfile)
 python -m benchmarks compare A.json B.json
 ```
@@ -3461,6 +3461,10 @@ a fake clock instead of real backoff delays, so nothing leaves the
 machine. The Slack and Teams tests (`tests/test_webhook_*.py`,
 `tests/test_notify_cli.py`) fake every HTTP request and every wait, so
 they never contact Slack, Teams or any other host.
+The benchmark tests (`tests/test_bench_*.py`) run the benchmark code on
+tiny counts with fake clocks: they check the traffic generator, the
+statistics, the result files, `compare` and every benchmark end to end,
+without timing anything or reaching outside the machine.
 
 ---
 
