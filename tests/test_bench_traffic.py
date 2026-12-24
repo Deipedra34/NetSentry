@@ -8,7 +8,7 @@ from typing import Dict
 import pytest
 
 from benchmarks import DEFAULT_SEED
-from benchmarks.traffic import PROFILES, TrafficGenerator, add_profile, fingerprint, generate
+from benchmarks.traffic import BLOCKED_JA3, PROFILES, TrafficGenerator, add_profile, fingerprint, generate
 
 SAMPLE = 20_000
 
@@ -108,3 +108,27 @@ def test_flood_composition_and_spoofed_sources() -> None:
     v6 = [p for p in packets if p.dst_ip == "fd12:3456:789a:1::80"]
     assert v6 and all(p.src_ip and p.src_ip.startswith("2606:4700:10:1:") for p in v6)
     assert len({p.src_ip for p in v6}) > 0.99 * len(v6)
+
+
+def test_dns_heavy_composition_names_and_types() -> None:
+    assert_mix("dns_heavy")
+    queries = [p for p in generate("dns_heavy", SAMPLE) if p.dns_qname and p.dst_port == 53 and p.dns_qtype]
+    first_labels = [len(p.dns_qname.split(".")[0]) for p in queries if p.dns_qname]
+    long_share = sum(1 for n in first_labels if n > 30) / len(first_labels)
+    assert long_share == pytest.approx(0.085, abs=0.02)  # 10% of the 85% varied queries
+    types = Counter(p.dns_qtype for p in queries)
+    assert types["A"] > types["AAAA"] > types["TXT"] > 0
+    assert max(first_labels) <= 63
+
+
+def test_tls_heavy_composition_and_certificates() -> None:
+    assert_mix("tls_heavy")
+    packets = generate("tls_heavy", SAMPLE)
+    hellos = [p for p in packets if p.tls_ja3]
+    blocked = sum(1 for p in hellos if p.tls_ja3 in BLOCKED_JA3)
+    assert blocked / len(hellos) == pytest.approx(0.02, abs=0.01)
+    certs = [p for p in packets if p.tls_cert_subject]
+    self_signed = sum(1 for p in certs if p.tls_cert_subject == p.tls_cert_issuer)
+    assert self_signed / len(certs) == pytest.approx(0.05, abs=0.02)
+    assert all(p.tls_cert_not_before and p.tls_cert_not_after and p.tls_cert_not_before < p.tls_cert_not_after
+               for p in certs)

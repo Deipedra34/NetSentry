@@ -433,3 +433,78 @@ add_profile("scan_heavy", "many distinct destination ports: 10 scanners walking 
             blend((0.5, [("scan", 1.0)]), (0.5, BENIGN)))
 add_profile("flood", "SYN and ICMP floods from spoofed sources, and a cheap IPv6 /64 rotation",
             blend((1.0, [("syn_flood", 0.45), ("icmp_flood", 0.25), ("syn_flood6", 0.20)]), (0.1, BENIGN)))
+
+# --- DNS and TLS heavy --------------------------------------------------------
+
+_BASE32 = "abcdefghijklmnopqrstuvwxyz234567"
+DNS_QTYPES = (("A", 0.55), ("AAAA", 0.30), ("HTTPS", 0.05), ("TXT", 0.05), ("MX", 0.03), ("CNAME", 0.02))
+_QTYPE_CUMULATIVE = tuple(sum(share for _, share in DNS_QTYPES[: index + 1]) for index in range(len(DNS_QTYPES)))
+
+
+def random_label(gen: TrafficGenerator, low: int, high: int) -> str:
+    rng = gen.rng
+    return "".join(_BASE32[rng.randrange(32)] for _ in range(rng.randint(low, high)))
+
+
+def varied_name(gen: TrafficGenerator) -> str:
+    """A name whose first label is short (70%), medium (20%) or a long
+    random base32 label of 31-63 characters (10%)."""
+    roll = gen.rng.random()
+    base = BASE_DOMAINS[gen.rng.randrange(len(BASE_DOMAINS))]
+    if roll < 0.70:
+        return f"{random_label(gen, 3, 12)}.{base}"
+    if roll < 0.90:
+        return f"{random_label(gen, 13, 30)}.{base}"
+    return f"{random_label(gen, 31, 63)}.{base}"
+
+
+@kind("dns_varied")
+def _dns_varied(gen: TrafficGenerator, now: float) -> PacketInfo:
+    roll = gen.rng.random()
+    qtype = DNS_QTYPES[min(bisect.bisect_right(_QTYPE_CUMULATIVE, roll), len(DNS_QTYPES) - 1)][0]
+    resolver = DNS_RESOLVER if gen.rng.random() < 0.8 else "8.8.8.8"
+    return _dns_query(now, gen.client_ip(gen.client_index()), varied_name(gen), qtype, resolver,
+                      gen.ephemeral_port())
+
+
+@kind("tls_client_hello_mixed")
+def _tls_client_hello_mixed(gen: TrafficGenerator, now: float) -> PacketInfo:
+    """A ClientHello whose JA3 is on the benchmark's blocklist 2% of the time."""
+    return _client_hello(gen, now, 0.02)
+
+
+@kind("tls_certificate")
+def _tls_certificate(gen: TrafficGenerator, now: float) -> PacketInfo:
+    """A server's Certificate message: 5% self-signed, 3% expired, the
+    rest issued 30-300 days ago and valid for 90-398 days."""
+    from src.utils import to_datetime
+
+    rng = gen.rng
+    server = gen.server()
+    packet = _tcp(gen, now, server, gen.client_ip(gen.client_index()), 443, gen.ephemeral_port(), "PA",
+                  rng.randint(1200, 1514))
+    name = f"CN={server.replace('.', '-')}.example.com"
+    roll = rng.random()
+    issued = now - rng.randint(30, 300) * 86_400
+    lifetime = rng.randint(90, 398) * 86_400
+    issuer = "CN=Example Issuing CA 1,O=Example Trust"
+    if roll < 0.05:
+        issuer = name
+    elif roll < 0.08:
+        issued, lifetime = now - 500 * 86_400, 365 * 86_400
+    packet.tls_cert_subject = name
+    packet.tls_cert_issuer = issuer
+    packet.tls_cert_not_before = to_datetime(issued)
+    packet.tls_cert_not_after = to_datetime(issued + lifetime)
+    return packet
+
+
+@kind("tls_data")
+def _tls_data(gen: TrafficGenerator, now: float) -> PacketInfo:
+    return _web(gen, now, 443)
+
+
+add_profile("dns_heavy", "mostly DNS queries with varied name lengths and record types",
+            blend((0.85, [("dns_varied", 1.0)]), (0.15, BENIGN)))
+add_profile("tls_heavy", "TLS handshakes: ClientHellos, certificates and application data",
+            [("tls_client_hello_mixed", 0.35), ("tls_certificate", 0.10), ("tls_data", 0.55)])
