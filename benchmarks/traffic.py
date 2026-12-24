@@ -508,3 +508,128 @@ add_profile("dns_heavy", "mostly DNS queries with varied name lengths and record
             blend((0.85, [("dns_varied", 1.0)]), (0.15, BENIGN)))
 add_profile("tls_heavy", "TLS handshakes: ClientHellos, certificates and application data",
             [("tls_client_hello_mixed", 0.35), ("tls_certificate", 0.10), ("tls_data", 0.55)])
+
+# --- many hosts ---------------------------------------------------------------
+
+_BENIGN_KINDS = tuple(name for name, _ in BENIGN)
+_BENIGN_CUMULATIVE = tuple(sum(share for _, share in BENIGN[: index + 1]) for index in range(len(BENIGN)))
+_PUBLIC_SPAN = (100 << 24) - (11 << 24)
+
+
+def host_address(index: int) -> str:
+    """The index-th of the many_hosts sources: even indexes are internal
+    10.x addresses, odd ones public addresses (11.0.0.0-99.255.255.255),
+    spread with a multiplicative hash so neighbors aren't adjacent."""
+    if index % 2 == 0:
+        return TrafficGenerator.client_ip(index // 2)
+    return _ipv4((11 << 24) + (index * 2654435761) % _PUBLIC_SPAN)
+
+
+@kind("many_hosts")
+def _many_hosts(gen: TrafficGenerator, now: float) -> PacketInfo:
+    """A benign packet whose IPv4 source is one of `hosts` distinct
+    addresses, drawn uniformly."""
+    pick = min(bisect.bisect_right(_BENIGN_CUMULATIVE, gen.rng.random()), len(_BENIGN_KINDS) - 1)
+    packet = KINDS[_BENIGN_KINDS[pick]](gen, now)
+    source = gen.rng.randrange(gen.hosts)
+    if packet.ip_version == 4 or packet.is_arp:
+        packet.src_ip = host_address(source)
+    return packet
+
+
+add_profile("many_hosts", "benign traffic from `hosts` distinct sources, to push per-source state to its caps",
+            [("many_hosts", 1.0)])
+
+# --- IPv6 -------------------------------------------------------------------------
+
+ROUTER_LINK_LOCAL = "fe80::1"
+DHCPV6_SERVER = "fe80::2"
+DHCPV6_SERVER_MAC = "02:00:00:00:00:02"
+DHCPV6_SERVER_DUID = "000100012a2b3c4d020000000002"
+IPV6_PREFIX = "fd12:3456:789a:1::/64"
+_LINK_LOCAL = int(ipaddress.IPv6Address("fe80::"))
+
+
+def link_local(index: int) -> str:
+    return canonical_ipv6(_LINK_LOCAL + 0x1000 + index)
+
+
+def _icmp6(now: float, src: str, dst: str, icmp_type: int, size: int, hop_limit: int = 64) -> PacketInfo:
+    return PacketInfo(timestamp=now, src_ip=src, dst_ip=dst, protocol="ICMPv6", icmp_type=icmp_type, icmp_code=0,
+                      length=size, ip_length=size - 14, ip_version=6, hop_limit=hop_limit)
+
+
+@kind("quic6")
+def _quic6(gen: TrafficGenerator, now: float) -> PacketInfo:
+    client = ipv6_client(gen.client_index())
+    server = IPV6_SERVERS[gen.rng.randrange(len(IPV6_SERVERS))]
+    size = gen.rng.randint(1250, 1350) if gen.rng.random() < 0.6 else gen.rng.randint(80, 300)
+    return _udp(now, server, client, 443, gen.ephemeral_port(), size, version=6)
+
+
+@kind("dns6")
+def _dns6(gen: TrafficGenerator, now: float) -> PacketInfo:
+    qtype = "AAAA" if gen.rng.random() < 0.6 else "A"
+    return _dns_query(now, ipv6_client(gen.client_index()), short_name(gen), qtype, "fd12:3456:789a:1::53",
+                      gen.ephemeral_port(), version=6)
+
+
+@kind("icmp6_echo")
+def _icmp6_echo(gen: TrafficGenerator, now: float) -> PacketInfo:
+    server = IPV6_SERVERS[gen.rng.randrange(len(IPV6_SERVERS))]
+    return _icmp6(now, ipv6_client(gen.client_index()), server, 128, 118)
+
+
+@kind("ndp")
+def _ndp(gen: TrafficGenerator, now: float) -> PacketInfo:
+    """A Neighbor Solicitation or Advertisement; every address always
+    pairs with the same MAC, so it is benign."""
+    asker, target = gen.client_index(), gen.client_index()
+    if gen.rng.random() < 0.5:
+        target_address = ipaddress.IPv6Address(ipv6_client(target))
+        group = canonical_ipv6(int(ipaddress.IPv6Address("ff02::1:ff00:0")) | (int(target_address) & 0xFFFFFF))
+        packet = _icmp6(now, ipv6_client(asker), group, 135, 86, hop_limit=255)
+        packet.ndp_target = str(target_address)
+        packet.ndp_lladdr = gen.client_mac(asker)
+        packet.src_mac = gen.client_mac(asker)
+        return packet
+    packet = _icmp6(now, ipv6_client(target), ipv6_client(asker), 136, 86, hop_limit=255)
+    packet.ndp_target = ipv6_client(target)
+    packet.ndp_lladdr = gen.client_mac(target)
+    packet.src_mac = gen.client_mac(target)
+    packet.ndp_solicited = True
+    packet.ndp_override = True
+    return packet
+
+
+@kind("router_advertisement")
+def _router_advertisement(gen: TrafficGenerator, now: float) -> PacketInfo:
+    packet = _icmp6(now, ROUTER_LINK_LOCAL, "ff02::1", 134, 118, hop_limit=255)
+    packet.src_mac = GATEWAY_MAC
+    packet.ndp_lladdr = GATEWAY_MAC
+    packet.ra_router_lifetime = 1800
+    packet.ra_prefixes = (IPV6_PREFIX,)
+    packet.ra_managed = False
+    packet.ra_other = True
+    return packet
+
+
+@kind("dhcpv6")
+def _dhcpv6(gen: TrafficGenerator, now: float) -> PacketInfo:
+    index = gen.client_index()
+    if gen.rng.random() < 0.5:
+        packet = _udp(now, link_local(index), "ff02::1:2", 546, 547, 120, version=6)
+        packet.src_mac = gen.client_mac(index)
+        packet.dhcpv6_message_type = "SOLICIT"
+        return packet
+    packet = _udp(now, DHCPV6_SERVER, link_local(index), 547, 546, 160, version=6)
+    packet.src_mac = DHCPV6_SERVER_MAC
+    packet.dhcpv6_message_type = "ADVERTISE"
+    packet.dhcpv6_server_id = DHCPV6_SERVER_DUID
+    return packet
+
+
+add_profile("ipv6_mix", "IPv6 web, QUIC and DNS, ICMPv6, Neighbor Discovery, DHCPv6 and RAs, plus IPv4",
+            blend((1.0, [("https6", 0.35), ("quic6", 0.15), ("dns6", 0.10), ("icmp6_echo", 0.05), ("ndp", 0.12),
+                         ("dhcpv6", 0.02), ("router_advertisement", 0.01)]),
+                  (0.2, [(k, s) for k, s in BENIGN if k != "https6"] + [("https", 0.05)])))

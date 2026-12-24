@@ -132,3 +132,38 @@ def test_tls_heavy_composition_and_certificates() -> None:
     assert self_signed / len(certs) == pytest.approx(0.05, abs=0.02)
     assert all(p.tls_cert_not_before and p.tls_cert_not_after and p.tls_cert_not_before < p.tls_cert_not_after
                for p in certs)
+
+
+def test_many_hosts_uses_every_source() -> None:
+    assert_mix("many_hosts")
+    packets = TrafficGenerator(hosts=2_000).packets("many_hosts", SAMPLE)
+    sources = {p.src_ip for p in packets if p.ip_version == 4 or p.is_arp}
+    assert 1_950 <= len(sources) <= 2_000
+    public = [s for s in sources if s and not s.startswith("10.")]
+    assert public and all(11 <= int(s.split(".")[0]) <= 99 for s in public)
+
+
+def test_ipv6_mix_composition_and_fields() -> None:
+    assert_mix("ipv6_mix")
+    packets = generate("ipv6_mix", SAMPLE)
+    v6 = [p for p in packets if p.ip_version == 6]
+    assert len(v6) / len(packets) == pytest.approx(0.80, abs=0.015)
+    ndp = [p for p in v6 if p.icmp_type in (135, 136)]
+    assert ndp and all(p.hop_limit == 255 and p.ndp_target and p.ndp_lladdr for p in ndp)
+    # benign: one address always comes with one MAC
+    seen: Dict[str, str] = {}
+    for p in ndp:
+        address = p.ndp_target if p.icmp_type == 136 else p.src_ip
+        mac = p.ndp_lladdr or ""
+        assert seen.setdefault(address or "", mac) == mac
+    ras = [p for p in v6 if p.icmp_type == 134]
+    assert ras and {p.src_ip for p in ras} == {"fe80::1"}
+    assert {p.dhcpv6_message_type for p in v6 if p.dhcpv6_message_type} == {"SOLICIT", "ADVERTISE"}
+
+
+@pytest.mark.parametrize("profile", sorted(PROFILES))
+def test_every_profile_is_deterministic_and_monotonic(profile: str) -> None:
+    first = generate(profile, 1_000, seed=11)
+    assert fingerprint(first) == fingerprint(generate(profile, 1_000, seed=11))
+    stamps = [p.timestamp for p in first]
+    assert stamps == sorted(stamps)
