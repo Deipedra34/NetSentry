@@ -52,7 +52,7 @@ warn_unused_configs = true
 
 [[tool.mypy.overrides]]
 # third-party packages that ship no type information
-module = ["scapy.*", "joblib.*", "maxminddb.*", "reportlab.*"]
+module = ["scapy.*", "joblib.*", "maxminddb.*", "reportlab.*", "sklearn.*"]
 ignore_missing_imports = true
 
 [tool.bandit]
