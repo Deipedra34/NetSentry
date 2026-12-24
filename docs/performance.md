@@ -146,3 +146,39 @@ early; the 200,000-packet figure includes their growth. For sizing a
 sensor, use the lower figure, and the parser's cost on top (above): one
 core that also has to parse every frame with Scapy handles roughly 5,000
 to 6,000 packets/s in total.
+
+## Database
+
+**Inserts** through `Database.log_event()`, 20,000 events. NetSentry
+commits every event on its own, so a stored event is durable at once;
+there is no batched write path to compare.
+
+| Storage | Events/s | CV |
+|---|---:|---:|
+| File (default journal, internal SSD) | 2,100 | 0.3% |
+| In memory (`:memory:`) | 109,481 | 0.9% |
+
+The commit, not the insert, is the cost: about 0.5 ms per event on file.
+That bounds how many events per second a sensor can store, not how
+many packets it can inspect: at the defaults, cooldowns keep events far
+below this.
+
+**Dashboard queries**, through the Flask test client like the dashboard
+calls them (`top_sources_7d` calls the database directly), ms per call:
+
+| Query | 10k events | 100k events | 1M events |
+|---|---:|---:|---:|
+| `/api/events?limit=100` | 0.66 | 0.68 | 0.80 |
+| `/api/stats` | 2.4 | 37.9 | 449 |
+| `/api/stats/timeline?range=24h` | 2.3 | 36.6 | 493 |
+| `/api/stats/timeline?range=7d` | 14.0 | 262 | 3,666 |
+| `/api/stats/distribution?range=24h` | 0.83 | 23.5 | 325 |
+| top sources over 7 days | 6.5 | 178 | 2,579 |
+
+- The event list stays under a millisecond at any size: it reads the
+  newest rows by index.
+- The counts and timelines grow with the table, roughly linearly. With
+  a million stored events, the 7-day timeline takes 3.7 s and the top
+  sources 2.6 s, which the dashboard feels on every refresh.
+- The 1M rows are spread over 7 days, so the 24-hour queries cover about
+  a seventh of them.
