@@ -108,7 +108,7 @@ def footprint_benchmark(ctx: BenchContext) -> list:
 
 # --- bounded memory under spoofed-source floods -------------------------------
 
-CHECKPOINTS = 10
+CHECKPOINTS = 100
 # with no cap to compare against, a container may grow this much (and at
 # least PLATEAU_SLACK entries) in the second half of the flood
 PLATEAU_GROWTH = 0.05

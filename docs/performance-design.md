@@ -295,7 +295,7 @@ addresses only ever exist in memory.
   TLS ClientHellos, small periodic flows, large outbound flows, DHCP
   offers, NDP advertisements, router advertisements and DHCPv6 replies.
 - The check samples the size of every dict, set, list and deque a
-  detector holds at ten points during the flood.
+  detector holds at 100 evenly spread points during the flood.
 - A container with a cap (the detector's `MAX_*` constant) fails if it
   goes above it.
 - A container without a cap fails if its peak in the second half of the
