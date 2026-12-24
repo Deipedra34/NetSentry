@@ -115,3 +115,19 @@ def test_pipeline_on_every_other_profile(tmp_path: Path, no_outside_world: None)
     for profile in pipeline.OTHER_PROFILES:
         expected = f"pipeline.engine.{profile}.packets_per_second"
         assert (expected in names) == (profile != "flood")
+
+
+def test_the_found_rate_is_confirmed_with_every_repetition(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fake_trial(ctx: object, config: object, rate: float, count: int, runner: object = None) -> pipeline.Trial:
+        if runner is not None:  # the search: one run, looks fine up to 10,000
+            return pipeline.Trial(rate, [0.5 if rate <= 10_000 else 2.0])
+        # the confirmation with every repetition only holds up to 8,000
+        return pipeline.Trial(rate, [0.5, 0.5 if rate <= 8_000 else 0.95])
+
+    monkeypatch.setattr(pipeline, "run_trial", fake_trial)
+    settings = make_settings("quick", packets=100, hosts=10, only=("pipeline.sustainable",), output_dir=tmp_path)
+    result, _ = run_suite(settings, io.StringIO())
+    metric = result.metric("pipeline.sustainable.benign_mix.packets_per_second")
+    assert metric is not None and 7_000 < metric.samples[0] <= 8_000
+    utilization = result.metric("pipeline.sustainable.benign_mix.utilization")
+    assert utilization is not None and utilization.samples == [0.5, 0.5]

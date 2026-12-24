@@ -12,11 +12,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Callable, List
+from typing import Callable, List, Optional
 
 from benchmarks.context import BenchContext
 from benchmarks.registry import register
 from benchmarks.results import HIGHER_IS_BETTER, LOWER_IS_BETTER
+from benchmarks.runner import Runner
 from benchmarks.suites.common import MemoryTransport, StubBlocker, bench_config, drain, siem_forwarder, with_memory_siem
 from src.config import Config
 from src.database import Database
@@ -132,6 +133,9 @@ START_RATE = 1_000.0
 MAX_RATE = 10_000_000.0
 BISECT_STEPS = 4
 SEARCH_PACKETS = 20_000
+# confirming the found rate with every repetition: tries, and the step down
+CONFIRM_STEPS = 4
+CONFIRM_BACKOFF = 0.9
 
 
 @dataclass
@@ -144,13 +148,13 @@ class Trial:
         return max(self.utilizations) <= SUSTAINABLE_UTILIZATION
 
 
-def run_trial(ctx: BenchContext, config: Config, rate: float, count: int) -> Trial:
+def run_trial(ctx: BenchContext, config: Config, rate: float, count: int, runner: Optional[Runner] = None) -> Trial:
     """The pipeline at one simulated rate: processing time over simulated
-    time, per repetition."""
+    time, per repetition (of runner, by default the run's own)."""
     packets = ctx.generator(rate=rate).packets(ctx.settings.profile, count)
     span = max(packets[-1].timestamp - packets[0].timestamp, 1e-9)
     counter = iter(range(1_000_000))
-    timing = ctx.runner.measure(partial(run_pipeline, packets=packets),
+    timing = (runner or ctx.runner).measure(partial(run_pipeline, packets=packets),
                                 setup=lambda: build_pipeline(config, ctx.scratch / f"rate-{next(counter)}.db"),
                                 teardown=close_pipeline)
     return Trial(rate, [ns / 1e9 / span for ns in timing.wall_ns])
@@ -199,14 +203,29 @@ def search_sustainable_rate(trial: Callable[[float], Trial], start: float = STAR
 def sustainable(ctx: BenchContext) -> list:
     config = pipeline_config(ctx)
     count = min(ctx.settings.packets, SEARCH_PACKETS)
-    best, trials = search_sustainable_rate(lambda rate: run_trial(ctx, config, rate, count))
+    # the search tries one timed run per rate; only the rate it settles on
+    # is confirmed with every repetition, and stepped down until it holds
+    base = ctx.runner
+    single = Runner(repetitions=1, warmup=min(base.warmup, 1), clock=base.clock, cpu_clock=base.cpu_clock,
+                    gc_module=base.gc)
+    best, trials = search_sustainable_rate(lambda rate: run_trial(ctx, config, rate, count, single))
+    at_best: Optional[Trial] = None
+    for _ in range(CONFIRM_STEPS if best > 0 else 0):
+        confirmed = run_trial(ctx, config, best, count)
+        trials.append(confirmed)
+        if confirmed.sustainable:
+            at_best = confirmed
+            break
+        best = best * CONFIRM_BACKOFF
+    if at_best is None:
+        best = 0.0
     profile = ctx.settings.profile
     params = {"profile": profile, "packets": count, "utilization_limit": SUSTAINABLE_UTILIZATION,
               "trials": [{"rate": t.rate, "max_utilization": max(t.utilizations)} for t in trials]}
     ctx.metric(f"pipeline.sustainable.{profile}.packets_per_second", "packets/s", HIGHER_IS_BETTER, [best],
                params=params, description="highest simulated rate whose processing time stayed within "
-               f"{SUSTAINABLE_UTILIZATION:.0%} of the simulated time in every repetition (single core)")
-    at_best = next((t for t in reversed(trials) if t.rate == best), None)
+               f"{SUSTAINABLE_UTILIZATION:.0%} of the simulated time in every repetition of the confirming "
+               "run (single core)")
     if at_best is not None:
         ctx.metric(f"pipeline.sustainable.{profile}.utilization", "ratio", LOWER_IS_BETTER, at_best.utilizations,
                    params={"profile": profile, "rate": best},

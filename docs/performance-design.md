@@ -83,7 +83,14 @@ fast as the process can take them. For each rate it compares two things:
 A rate is **sustainable** when the processing time stays within 90% of
 the simulated time across every repetition. At that rate a real capture
 buffer would not grow. The reported figure is the highest sustainable
-rate, found by doubling and then bisecting.
+rate, found by doubling and then bisecting with one timed run per rate,
+then confirmed with every repetition (stepping down by 10% until it
+holds).
+
+The figure depends on how long the run is: the detectors' time windows,
+cooldowns and baselines only fill up over a few simulated minutes, and a
+higher rate packs the same packets into less simulated time. Compare
+figures of the same scale only, and quote the `--full` one.
 
 This is a property of this process on this machine: single core, default
 configuration, synthetic traffic. It is not a capture rate. Real capture
