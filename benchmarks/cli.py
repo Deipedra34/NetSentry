@@ -26,7 +26,19 @@ def build_parser() -> argparse.ArgumentParser:
     run = commands.add_parser("run", help="run benchmarks and write a result file")
     add_run_options(run)
     run.set_defaults(handler=_run)
+    prof = commands.add_parser("profile", help="profile one target with cProfile (.pstats and a text summary)")
+    add_run_options(prof)
+    prof.add_argument("--target", default="pipeline", choices=sorted(_targets()),
+                      help="what to profile (default pipeline)")
+    prof.add_argument("--top", type=int, default=25, help="functions listed per table (default 25)")
+    prof.set_defaults(handler=_profile)
     return parser
+
+
+def _targets() -> List[str]:
+    from benchmarks.profiling import TARGETS
+
+    return list(TARGETS)
 
 
 def add_run_options(parser: argparse.ArgumentParser) -> None:
@@ -79,6 +91,23 @@ def _run(args: argparse.Namespace, out: IO[str]) -> int:
     out.write("\n" + format_text(result))
     out.write(f"\nResult written to {path}\n")
     return 1 if result.errors or result.failed_checks else 0
+
+
+def _profile(args: argparse.Namespace, out: IO[str]) -> int:
+    from benchmarks.profiling import profile
+
+    try:
+        settings = settings_from(args)
+    except SettingsError as exc:
+        out.write(f"error: {exc}\n")
+        return 2
+    if args.top < 1:
+        out.write("error: --top must be at least 1\n")
+        return 2
+    paths = profile(settings, args.target, out, top=args.top)
+    out.write(paths["text"].read_text(encoding="utf-8"))
+    out.write(f"\nProfile written to {paths['pstats']}\nSummary written to {paths['text']}\n")
+    return 0
 
 
 def _list(args: argparse.Namespace, out: IO[str]) -> int:
