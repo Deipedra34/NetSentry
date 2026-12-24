@@ -53,3 +53,56 @@ Raw Ethernet frames through `decode_frame()` (Scapy) and `parse_packet()`,
 - This is about five times the cost of everything that happens after
   parsing (see the pipeline below). On a busy link, parsing is where a
   NetSentry sensor runs out of time first.
+
+## Detectors on their own
+
+Each detector alone, fresh for every repetition, on the profiles that
+exercise it. µs per packet over all packets of the profile, including
+the ones the detector ignores. The ML detector uses a tiny Isolation
+Forest (25 trees) trained on synthetic traffic; a real model's cost
+depends on its size.
+
+| Detector | Profile | µs/packet | p95 µs | Events | CV |
+|---|---|---:|---:|---:|---:|
+| `port_scan` | `benign_mix` | 4.75 | 4.77 | 1,043 | 1.6% |
+| `port_scan` | `scan_heavy` | 14.4 | 15.1 | 749 | 2.3% |
+| `port_scan` | `flood` | 8.44 | 8.47 | 28 | 0.5% |
+| `port_scan` | `many_hosts` | 6.13 | 6.20 | 19 | 0.9% |
+| `dos` | `benign_mix` | 0.37 | 0.40 | 0 | 4.9% |
+| `dos` | `flood` | 8.14 | 8.23 | 4 | 1.1% |
+| `dos` | `many_hosts` | 0.37 | 0.41 | 0 | 5.3% |
+| `traffic_anomaly` | `benign_mix` | 1.45 | 1.47 | 0 | 1.4% |
+| `traffic_anomaly` | `flood` | 6.31 | 6.45 | 0 | 1.2% |
+| `traffic_anomaly` | `many_hosts` | 1.50 | 1.50 | 0 | 0.7% |
+| `icmp` | `benign_mix` | 0.39 | 0.43 | 0 | 5.0% |
+| `icmp` | `flood` | 3.14 | 3.17 | 0 | 0.9% |
+| `brute_force` | `benign_mix` | 0.35 | 0.36 | 15 | 3.4% |
+| `brute_force` | `scan_heavy` | 0.40 | 0.44 | 12 | 6.3% |
+| `brute_force` | `flood` | 0.40 | 0.49 | 12 | 12.6% (noisy) |
+| `arp_spoof` | `benign_mix` | 0.28 | 0.34 | 0 | 11.4% (noisy) |
+| `arp_spoof` | `many_hosts` | 0.27 | 0.27 | 143 | 1.3% |
+| `dns_tunnel` | `benign_mix` | 1.33 | 1.35 | 199 | 2.2% |
+| `dns_tunnel` | `dns_heavy` | 10.9 | 10.9 | 55,220 | 0.9% |
+| `tls_anomaly` | `benign_mix` | 0.34 | 0.43 | 0 | 14.9% (noisy) |
+| `tls_anomaly` | `tls_heavy` | 0.55 | 0.70 | 1,917 | 14.2% (noisy) |
+| `ml_anomaly` | `benign_mix` | 16.3 | 16.7 | 0 | 1.6% |
+| `ml_anomaly` | `many_hosts` | 6.29 | 6.49 | 0 | 2.0% |
+| `dhcp` | `benign_mix` | 0.29 | 0.32 | 0 | 6.1% |
+| `beaconing` | `benign_mix` | 1.87 | 1.91 | 0 | 1.7% |
+| `beaconing` | `many_hosts` | 2.12 | 2.16 | 0 | 1.9% |
+| `exfiltration` | `benign_mix` | 10.2 | 10.5 | 0 | 2.7% |
+| `exfiltration` | `many_hosts` | 10.7 | 11.2 | 0 | 2.5% |
+| `ndp_spoofing` | `ipv6_mix` | 2.20 | 2.33 | 0 | 3.5% |
+| `ndp_spoofing` | `benign_mix` | 0.27 | 0.29 | 0 | 3.6% |
+| `rogue_ra` | `ipv6_mix` | 0.30 | 0.31 | 2 | 1.1% |
+| `rogue_ra` | `benign_mix` | 0.24 | 0.25 | 0 | 4.2% |
+| `rogue_dhcpv6` | `ipv6_mix` | 0.45 | 0.52 | 0 | 8.2% |
+| `rogue_dhcpv6` | `benign_mix` | 0.36 | 0.42 | 0 | 7.8% |
+
+- The noisy rows are the cheapest detectors (well under 1 µs), where a
+  few hundred nanoseconds of scheduling make a large relative spread.
+- `ml_anomaly` (when a model is configured), `exfiltration` and
+  `port_scan` cost the most per packet. `dns_tunnel` is cheap except on
+  DNS-heavy traffic, where it scores every query name.
+- Event counts are for the detector alone; in the pipeline, whitelists
+  and cooldowns decide what is stored.
