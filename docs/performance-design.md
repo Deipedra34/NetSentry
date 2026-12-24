@@ -298,8 +298,10 @@ addresses only ever exist in memory.
   detector holds at ten points during the flood.
 - A container with a cap (the detector's `MAX_*` constant) fails if it
   goes above it.
-- A container without a cap fails if it is still growing by more than
-  5% (and more than 100 entries) between the halfway point and the end.
+- A container without a cap fails if its peak in the second half of the
+  flood is more than 5% (and more than 100 entries) above its peak in the
+  first half. Peaks, not single samples, so a table emptied at the end of
+  every time window is not mistaken for one that grows.
 - The failure message names the detector, the attribute and both sizes,
   so an unbounded table cannot pass quietly.
 

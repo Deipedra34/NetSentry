@@ -167,11 +167,14 @@ class Growth:
             return None
         if len(self.sizes) < 2:
             return None
-        middle = self.sizes[len(self.sizes) // 2 - 1]
-        growth = self.sizes[-1] - middle
-        if growth > max(PLATEAU_GROWTH * middle, PLATEAU_SLACK):
-            return (f"{self.detector}: {self.path} grows without bound and has no cap: {middle:,} entries at the "
-                    f"halfway point, {self.sizes[-1]:,} after {packets:,} spoofed packets")
+        # peaks of each half, not single samples: a table emptied at the
+        # end of every time window is caught at a different point of its
+        # cycle at each checkpoint, but its peaks stay level
+        half = len(self.sizes) // 2
+        first, second = max(self.sizes[:half]), max(self.sizes[half:])
+        if second - first > max(PLATEAU_GROWTH * first, PLATEAU_SLACK):
+            return (f"{self.detector}: {self.path} grows without bound and has no cap: it peaked at {first:,} "
+                    f"entries in the first half and {second:,} in the second of {packets:,} spoofed packets")
         return None
 
 

@@ -86,6 +86,24 @@ def test_an_unbounded_structure_fails_loudly() -> None:
     assert problem is not None and "FAKE_UNBOUNDED: _seen grows without bound and has no cap" in problem
 
 
+class Windowed(Unbounded):
+    """No cap, but emptied every 300 packets, like a per-window counter."""
+
+    name = "FAKE_WINDOWED"
+
+    def process_packet(self, packet: object) -> list:
+        if len(self._seen) >= 300:
+            self._seen.clear()
+        self._seen.append(packet)
+        return []
+
+
+def test_a_table_emptied_every_window_passes_wherever_the_checkpoints_land() -> None:
+    for total in (1_900, 2_000, 2_150):
+        [item] = memory.bounded_check([Windowed()], flood(total), total)
+        assert item.problem(total) is None, (total, item.sizes)
+
+
 def test_going_over_a_declared_cap_fails() -> None:
     [item] = memory.bounded_check([OverCap()], flood(500), 500)
     assert item.cap == 50
