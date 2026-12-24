@@ -50,6 +50,7 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--only", action="append", default=[], metavar="NAME",
                         help="run only this benchmark or group (repeatable; see `list`)")
     parser.add_argument("--output-dir", help="where to write the result (default: a new temporary directory)")
+    parser.add_argument("--pcap", help="also replay this classic PCAP file through the parser (only read)")
 
 
 def settings_from(args: argparse.Namespace) -> RunSettings:
@@ -60,7 +61,7 @@ def settings_from(args: argparse.Namespace) -> RunSettings:
     return make_settings(
         args.scale, profile=args.profile, seed=args.seed, packets=args.packets, hosts=args.hosts,
         repetitions=args.repetitions, warmup=args.warmup, noisy_threshold=args.noisy_threshold,
-        event_share=args.event_share, only=tuple(args.only), output_dir=args.output_dir,
+        event_share=args.event_share, only=tuple(args.only), output_dir=args.output_dir, pcap=args.pcap,
     )
 
 

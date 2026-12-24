@@ -13,14 +13,13 @@ from __future__ import annotations
 import gc
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Generic, List, Optional, TypeVar
+from typing import Any, Callable, List, Optional
 
-S = TypeVar("S")
 Clock = Callable[[], int]
 
 
 @dataclass
-class Timing(Generic[S]):
+class Timing:
     """The timed repetitions of one body: wall and CPU nanoseconds, and
     whatever the body returned each time (event counts, for example)."""
 
@@ -64,26 +63,26 @@ class Runner:
 
     def measure(
         self,
-        body: Callable[[S], Any],
-        setup: Optional[Callable[[], S]] = None,
-        teardown: Optional[Callable[[S], None]] = None,
-    ) -> Timing[S]:
+        body: Callable[[Any], Any],
+        setup: Optional[Callable[[], Any]] = None,
+        teardown: Optional[Callable[[Any], None]] = None,
+    ) -> Timing:
         """Times body(state) where state = setup() for each repetition."""
-        timing: Timing[S] = Timing()
+        timing = Timing()
         for run in range(self.warmup + self.repetitions):
             state = setup() if setup is not None else None
             try:
-                wall, cpu, result = self._timed(body, state)  # type: ignore[arg-type]
+                wall, cpu, result = self._timed(body, state)
             finally:
                 if teardown is not None:
-                    teardown(state)  # type: ignore[arg-type]
+                    teardown(state)
             if run >= self.warmup:
                 timing.wall_ns.append(wall)
                 timing.cpu_ns.append(cpu)
                 timing.results.append(result)
         return timing
 
-    def _timed(self, body: Callable[[S], Any], state: S) -> tuple[int, int, Any]:
+    def _timed(self, body: Callable[[Any], Any], state: Any) -> tuple[int, int, Any]:
         self.gc.collect()
         was_enabled = self.gc.isenabled()
         self.gc.disable()

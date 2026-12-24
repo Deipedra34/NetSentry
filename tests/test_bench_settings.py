@@ -74,3 +74,11 @@ def test_to_dict_is_json_ready_and_leaves_out_the_output_dir() -> None:
 def test_settings_are_immutable() -> None:
     with pytest.raises(AttributeError):
         RunSettings().packets = 1  # type: ignore[misc]
+
+
+def test_a_pcap_must_exist(tmp_path: Path) -> None:
+    with pytest.raises(SettingsError, match="does not exist"):
+        make_settings("quick", pcap=tmp_path / "missing.pcap")
+    capture = tmp_path / "x.pcap"
+    capture.write_bytes(b"")
+    assert make_settings("quick", pcap=capture).to_dict()["pcap"] == "x.pcap"

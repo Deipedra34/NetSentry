@@ -27,14 +27,18 @@ class Scale:
     hosts: int
     database_sizes: Tuple[int, ...]
     flood_packets: int
+    # Scapy dissection is far slower than detection, so the parsing
+    # benchmark uses fewer packets per profile
+    parse_packets: int
 
 
 SCALES: Dict[str, Scale] = {
-    "quick": Scale("quick", packets=5_000, hosts=500, database_sizes=(10_000,), flood_packets=200_000),
+    "quick": Scale("quick", packets=5_000, hosts=500, database_sizes=(10_000,), flood_packets=200_000,
+                   parse_packets=1_000),
     "default": Scale("default", packets=50_000, hosts=5_000, database_sizes=(10_000, 100_000),
-                     flood_packets=1_000_000),
+                     flood_packets=1_000_000, parse_packets=10_000),
     "full": Scale("full", packets=200_000, hosts=50_000, database_sizes=(10_000, 100_000, 1_000_000),
-                  flood_packets=3_000_000),
+                  flood_packets=3_000_000, parse_packets=50_000),
 }
 
 DEFAULT_PROFILE = "benign_mix"
@@ -50,12 +54,13 @@ LIMITS: Dict[str, Tuple[float, float]] = {
     "packets": (10, 50_000_000),
     "hosts": (1, 10_000_000),
     "flood_packets": (10, 100_000_000),
+    "parse_packets": (10, 10_000_000),
     "repetitions": (1, 1_000),
     "warmup": (0, 100),
     "noisy_threshold": (0.001, 10.0),
     "event_share": (0.0, 0.5),
 }
-_WHOLE = {"packets", "hosts", "flood_packets", "repetitions", "warmup"}
+_WHOLE = {"packets", "hosts", "flood_packets", "parse_packets", "repetitions", "warmup"}
 
 
 @dataclass(frozen=True)
@@ -67,6 +72,7 @@ class RunSettings:
     hosts: int = SCALES["default"].hosts
     database_sizes: Tuple[int, ...] = SCALES["default"].database_sizes
     flood_packets: int = SCALES["default"].flood_packets
+    parse_packets: int = SCALES["default"].parse_packets
     profile: str = DEFAULT_PROFILE
     seed: int = DEFAULT_SEED
     repetitions: int = DEFAULT_REPETITIONS
@@ -77,6 +83,8 @@ class RunSettings:
     only: Tuple[str, ...] = ()
     # where results go; None means a fresh temporary directory
     output_dir: Optional[Path] = field(default=None, compare=False)
+    # a classic PCAP file to replay through the parser as well (read only)
+    pcap: Optional[Path] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """The settings as JSON-ready data (output_dir is left out: where
@@ -85,6 +93,8 @@ class RunSettings:
         data.pop("output_dir")
         data["database_sizes"] = list(self.database_sizes)
         data["only"] = list(self.only)
+        # the file's name, not where it is on this machine
+        data["pcap"] = self.pcap.name if self.pcap is not None else None
         return data
 
     @property
@@ -113,6 +123,7 @@ def make_settings(scale: str = "default", **overrides: Any) -> RunSettings:
         "hosts": preset.hosts,
         "database_sizes": preset.database_sizes,
         "flood_packets": preset.flood_packets,
+        "parse_packets": preset.parse_packets,
     }
     values.update({key: value for key, value in overrides.items() if value is not None})
     for name, (low, high) in LIMITS.items():
@@ -130,6 +141,9 @@ def make_settings(scale: str = "default", **overrides: Any) -> RunSettings:
     if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
         raise SettingsError(f"seed must be a non-negative whole number, not {seed!r}")
     values["only"] = tuple(values.get("only", ()))
-    if values.get("output_dir") is not None:
-        values["output_dir"] = Path(values["output_dir"])
+    for name in ("output_dir", "pcap"):
+        if values.get(name) is not None:
+            values[name] = Path(values[name])
+    if values.get("pcap") is not None and not values["pcap"].is_file():
+        raise SettingsError(f"pcap file {values['pcap']} does not exist")
     return RunSettings(**values)
