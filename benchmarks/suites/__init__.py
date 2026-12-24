@@ -1,4 +1,4 @@
 """The benchmark modules. Importing this package registers every
-benchmark with benchmarks/registry.py, in the order below."""
+benchmark with benchmarks/registry.py."""
 
-from benchmarks.suites import detectors, sniffer  # noqa: F401
+from benchmarks.suites import detectors, pipeline, sniffer  # noqa: F401

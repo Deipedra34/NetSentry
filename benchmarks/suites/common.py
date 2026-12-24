@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
-from typing import List
+from typing import Any, List, Optional, Sequence
 
 from benchmarks.context import BenchContext
 from benchmarks.traffic import BLOCKED_JA3, TrafficGenerator
 from src import ml_features
 from src.config import Config
+from src.siem.dispatcher import SiemForwarder
+from src.siem.transports import Transport
 
 ML_MODEL_FILE = "ml_model.joblib"
 JA3_BLOCKLIST_FILE = "ja3_blocklist.txt"
@@ -83,3 +85,76 @@ def tiny_ml_model(directory: Path, seed: int) -> Path:
     joblib.dump({"algorithm": "isolation_forest", "model": model, "feature_names": list(ml_features.FEATURE_NAMES),
                  "feature_mean": mean, "feature_std": std}, path)
     return path
+
+
+class MemoryTransport(Transport):
+    """A SIEM transport that keeps what it is sent in memory (counts and
+    bytes only, so a long run doesn't hold every message)."""
+
+    kind = "memory"
+
+    def __init__(self) -> None:
+        super().__init__("memory", 0)
+        self.messages = 0
+        self.bytes = 0
+
+    def connect(self) -> None:
+        self._sock = self
+
+    def send(self, payload: bytes) -> None:
+        self.messages += 1
+        self.bytes += len(payload)
+
+    def close(self) -> None:
+        self._sock = None
+
+
+class StubBlocker:
+    """Stands in for src/auto_block.py's AutoBlocker in the pipeline: the
+    engine calls it the same way, and it only counts. The firewall code is
+    never imported, let alone run."""
+
+    def __init__(self) -> None:
+        self.expiry_checks = 0
+        self.offered = 0
+
+    def maybe_check_expired(self, now: Optional[float] = None) -> None:
+        self.expiry_checks += 1
+
+    def maybe_block(self, event: Any) -> None:
+        self.offered += 1
+
+
+def with_memory_siem(config: Config, formats: Sequence[str] = ("json",)) -> Config:
+    """config with SIEM forwarding on, one destination per format, all of
+    them meant for MemoryTransport (see siem_forwarder)."""
+    config.siem.enabled = True
+    config.siem.hostname = "bench-sensor"
+    config.siem.destinations = [
+        {"name": f"memory-{fmt}", "format": fmt, "transport": "udp", "host": "127.0.0.1", "port": 5514,
+         "min_severity": "low"}
+        for fmt in formats
+    ]
+    return config
+
+
+def siem_forwarder(config: Config, transports: List[MemoryTransport]) -> SiemForwarder:
+    """A SiemForwarder whose destinations all send to new MemoryTransports
+    (appended to transports), with no sender threads: drain() delivers."""
+
+    def factory(destination: Any) -> Transport:
+        transport = MemoryTransport()
+        transports.append(transport)
+        return transport
+
+    return SiemForwarder(config, transport_factory=factory, start=False)
+
+
+def drain(forwarder: SiemForwarder) -> int:
+    """Delivers every queued SIEM record, as the sender threads would."""
+    delivered = 0
+    for destination in forwarder.destinations:
+        sender = destination.sender
+        while sender is not None and sender.step():
+            delivered += 1
+    return delivered
