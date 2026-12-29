@@ -56,7 +56,8 @@ means `other`. `incidents.stage_overrides` in config.yaml remaps any
 type; unknown stage names in it are reported and ignored.
 
 Stages are ordered as listed (reconnaissance first). The order is used
-only for progression, below.
+only for pivots, below, where `anomaly` and `other` never count: they
+say nothing about how far an attacker got.
 
 ## Actor keys
 
@@ -74,6 +75,12 @@ An incident belongs to one actor, identified by a key:
   sources are commonly spoofed and one flood would otherwise open
   thousands of incidents. Without a victim the source's aggregation
   prefix is used.
+
+The MAC and the victim are read from the event's details, because the
+events table stores nothing else and a rebuild must find the same key.
+That is done only for built-in types, whose text NetSentry writes itself
+(floods name their victim as `(target 198.51.100.1)`; events stored
+before that was added fall back to the source).
 
 Keys are built from parsed addresses only. Text that isn't a valid
 address never becomes part of a key.
@@ -104,14 +111,20 @@ count and stages still update but no more link rows are written.
 
 ## Pivots
 
-With `link_by_host` on, when an actor B's first event of a stage comes
-after it was the destination (victim) of an open incident A, and B's
-stage is later than every stage A reached, within
-`pivot_window_seconds`, B is linked to A as a pivot and A is marked
-progressed. The incidents stay separate: a pivot is a link, never a
-merge. No pivot is made through a whitelisted address (shared
-infrastructure such as a DNS server or gateway) or when the destination
-of the earlier event is unknown.
+With `link_by_host` on, NetSentry remembers the victims of brute force
+runs and floods. When such a victim B raises an event of its own within
+`pivot_window_seconds` of being attacked in incident A, and the event's
+stage is later than every stage A reached, B's incident is linked to A
+as a pivot and A is marked progressed. The incidents stay separate: a
+pivot is a link, never a merge, and an incident follows at most one
+other.
+
+- Only victims count. A beacon's destination is the attacker's own
+  server, not a host that was attacked, so it never makes a pivot.
+- A port scan's details name no destination, so a scan alone never leads
+  to one.
+- No pivot is made through a whitelisted address (shared infrastructure
+  such as a DNS server or gateway).
 
 ## Bounds
 
