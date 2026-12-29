@@ -83,6 +83,8 @@
     border-radius: 10px;
     padding: 1rem 1.25rem;
   }
+  a.card-link { color: inherit; text-decoration: none; }
+  a.card-link:hover { border-color: var(--accent); }
   .card .label {
     font-size: 0.75rem;
     text-transform: uppercase;
@@ -282,6 +284,10 @@
     <div class="card"><div class="label">ARP Spoofing</div><div class="value" id="stat-ARP_SPOOF">&mdash;</div></div>
     <div class="card"><div class="label">SYN Floods</div><div class="value" id="stat-SYN_FLOOD">&mdash;</div></div>
     <div class="card"><div class="label">Traffic Anomalies</div><div class="value" id="stat-TRAFFIC_ANOMALY">&mdash;</div></div>
+    {% if incidents %}
+    <a class="card card-link" href="/incidents"><div class="label">Open Incidents</div><div class="value" id="incidents-open">&mdash;</div></a>
+    <a class="card card-link" href="/incidents?status=open&amp;sort=score"><div class="label">High or Critical</div><div class="value" id="incidents-serious">&mdash;</div></a>
+    {% endif %}
   </section>
 
   <div class="charts-header">
@@ -661,6 +667,25 @@ function renderDistribution(data) {
   });
 }
 
+const INCIDENTS = {{ incidents|tojson }};
+
+function showIncidentCounts(counts) {
+  document.getElementById("incidents-open").textContent = Number(counts.open) || 0;
+  document.getElementById("incidents-serious").textContent = (Number(counts.high) || 0) + (Number(counts.critical) || 0);
+}
+
+async function refreshIncidents() {
+  if (!INCIDENTS) return;
+  try {
+    const res = await fetch("/api/incidents/summary");
+    checkSignedIn(res);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    showIncidentCounts(await res.json());
+  } catch (err) {
+    console.error("Failed to refresh incident counts", err);
+  }
+}
+
 async function refreshCharts() {
   // if the CDN couldn't be reached the rest of the dashboard still works
   if (typeof Chart === "undefined") return;
@@ -752,6 +777,7 @@ async function disablePlugin(name) {
     console.error("NetSentry plugin disable failed:", err);
   }
   refreshPlugins();
+  refreshIncidents();
 }
 
 async function refreshPlugins() {
@@ -1339,6 +1365,10 @@ function liveConnect() {
   source.addEventListener("summary", (message) => {
     liveRememberId(message.lastEventId);
     liveOnSummary(message);
+  });
+  source.addEventListener("incident", (message) => {
+    const data = liveParse(message);
+    if (INCIDENTS && data && data.summary) showIncidentCounts(data.summary);
   });
   source.addEventListener("dropped", liveOnDropped);
   source.addEventListener("auth", liveOnAuth);

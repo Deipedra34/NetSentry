@@ -949,6 +949,7 @@ def create_app(  # nosec B107
             "dashboard.html",
             refresh_interval=refresh_interval,
             block_management=block_manager.settings.enabled,
+            incidents=incidents_config.enabled,
             # the Live panel's settings and lookup tables (server data only)
             live_stream={"enabled": bool(live_settings.enabled), "row_cap": LIVE_ROW_CAP},
             event_types=list(EVENT_TYPES),

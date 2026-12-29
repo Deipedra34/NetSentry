@@ -82,6 +82,11 @@ document.getElementById("filters").addEventListener("submit", (event) => {
   event.preventDefault();
   load(1);
 });
+// filters in the page's address (the dashboard's cards link with some)
+for (const [name, value] of new URLSearchParams(window.location.search)) {
+  const field = document.getElementById("filters").elements[name];
+  if (field) field.value = value;
+}
 load(1);
 setInterval(() => { if (!document.hidden) load(currentPage); }, Math.max(REFRESH_MS, 1000));
 </script>

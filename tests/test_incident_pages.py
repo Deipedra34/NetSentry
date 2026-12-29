@@ -88,3 +88,16 @@ def test_the_detail_page_on_an_open_network_dashboard_says_why(database: Databas
 @pytest.mark.parametrize("path", ["/incidents/99", "/incidents/" + "9" * 30, "/incidents/x"])
 def test_unknown_incident_pages_are_404(database: Database, path: str) -> None:
     assert create_app(database).test_client().get(path).status_code == 404
+
+
+def test_the_dashboard_shows_the_incident_cards(database: Database) -> None:
+    page = _page(create_app(database).test_client(), "/")
+    assert 'id="incidents-open"' in page and 'href="/incidents"' in page
+    assert "const INCIDENTS = true;" in page
+
+
+def test_the_dashboard_without_incidents_is_as_before(database: Database) -> None:
+    app = create_app(database, incidents_config=IncidentsConfig(enabled=False))
+    page = _page(app.test_client(), "/")
+    assert 'id="incidents-open"' not in page and 'href="/incidents"' not in page
+    assert "const INCIDENTS = false;" in page
