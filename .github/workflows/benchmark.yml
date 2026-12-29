@@ -15,11 +15,11 @@ on:
         required: false
         default: ""
       scale:
-        description: "quick (under a minute per run), default or full"
+        description: "quick (small counts, for shared runners) or default (several times longer)"
         required: false
-        default: "default"
+        default: "quick"
         type: choice
-        options: [quick, default, full]
+        options: [quick, default]
   schedule:
     # Mondays at 04:17 UTC
     - cron: "17 4 * * 1"
@@ -35,7 +35,7 @@ jobs:
   benchmark:
     name: Benchmarks (base vs current)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.scale == 'default' && 75 || 30 }}
     env:
       # untrusted input only ever reaches the shell through the environment
       BASE_REF_INPUT: ${{ inputs.base_ref }}
@@ -58,10 +58,10 @@ jobs:
         id: choose
         run: |
           set -euo pipefail
-          case "${SCALE_INPUT:-default}" in
+          # a scheduled run has no inputs
+          case "${SCALE_INPUT:-quick}" in
             quick) flag="--quick" ;;
             default) flag="" ;;
-            full) flag="--full" ;;
             *) echo "::error::unknown scale"; exit 1 ;;
           esac
           if [ -n "${BASE_REF_INPUT}" ]; then
@@ -74,7 +74,7 @@ jobs:
             echo "::error::base_ref is not a branch, tag or commit of this repository"; exit 1; }
           echo "flag=${flag}" >> "$GITHUB_OUTPUT"
           echo "base=${base}" >> "$GITHUB_OUTPUT"
-          echo "Base commit ${base}, scale ${SCALE_INPUT:-default}"
+          echo "Base commit ${base}, scale ${SCALE_INPUT:-quick}"
 
       - name: Prepare the base worktree
         env:

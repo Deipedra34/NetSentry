@@ -26,7 +26,7 @@ def test_permissions_secrets_and_pins() -> None:
     assert workflow["permissions"] == {"contents": "read"}
     assert "secrets." not in text and "pull_request" not in text
     job = workflow["jobs"]["benchmark"]
-    assert job["timeout-minutes"] <= 120 and "concurrency" in workflow
+    assert "concurrency" in workflow
     for step in job["steps"]:
         if "uses" in step:
             assert re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", step["uses"]), step["uses"]
@@ -40,3 +40,18 @@ def test_the_current_pipeline_is_profiled_into_the_artifact() -> None:
     steps = load()["jobs"]["benchmark"]["steps"]
     runs = [step.get("run", "") for step in steps]
     assert any("python -m benchmarks profile" in run and "${RESULTS}/profile" in run for run in runs)
+
+
+def test_scheduled_runs_are_quick_and_time_limited() -> None:
+    workflow = load()
+    scale = workflow[True]["workflow_dispatch"]["inputs"]["scale"]
+    assert scale["default"] == "quick" and scale["options"] == ["quick", "default"]
+    job = workflow["jobs"]["benchmark"]
+    assert job["timeout-minutes"] == "${{ inputs.scale == 'default' && 75 || 30 }}"
+    choose = next(step["run"] for step in job["steps"] if step.get("id") == "choose")
+    # no input at all, as on a schedule, means quick
+    assert '"${SCALE_INPUT:-quick}"' in choose
+
+
+def test_errors_are_never_ignored() -> None:
+    assert "continue-on-error" not in WORKFLOW.read_text(encoding="utf-8")
