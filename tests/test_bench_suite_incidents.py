@@ -28,3 +28,18 @@ def test_code_without_incidents_is_noted_not_an_error(tmp_path: Path, monkeypatc
     ctx = BenchContext(make_settings("quick", output_dir=tmp_path), Result({}, {}), tmp_path, io.StringIO())
     assert incidents.correlate(ctx) == []
     assert any("no incident correlation" in note for note in ctx.result.notes)
+
+
+def test_a_flood_of_new_sources_stays_bounded(tmp_path: Path) -> None:
+    settings = make_settings("quick", insert_events=200, repetitions=1, warmup=0, only=("incidents.flood",),
+                             output_dir=tmp_path)
+    result, _ = run_suite(settings, io.StringIO())
+    assert result.errors == []
+    assert [check.passed for check in result.checks] == [True]
+    metric = result.metric("incidents.flood.events_per_second")
+    assert metric is not None and metric.params["max_open_incidents"] == 20
+
+
+def test_flood_events_all_have_their_own_source() -> None:
+    events = incidents.flood_events(500)
+    assert len({event.source_ip for event in events}) == 500
