@@ -11,6 +11,7 @@ from benchmarks.context import BenchContext, run_suite
 from benchmarks.results import Result
 from benchmarks.settings import make_settings
 from benchmarks.suites import incidents
+from tests.test_bench_suite_pipeline import no_outside_world  # noqa: F401
 
 
 def test_correlating_is_measured_on_file_and_in_memory(tmp_path: Path) -> None:
@@ -43,3 +44,25 @@ def test_a_flood_of_new_sources_stays_bounded(tmp_path: Path) -> None:
 def test_flood_events_all_have_their_own_source() -> None:
     events = incidents.flood_events(500)
     assert len({event.source_ip for event in events}) == 500
+
+
+def test_the_pipeline_is_measured_with_correlation_off_and_on(tmp_path: Path, no_outside_world: None,  # noqa: F811
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    built_with = []
+    real = incidents.run_pipeline
+
+    def spy(pipeline: incidents.Pipeline, packets: list) -> int:
+        events = real(pipeline, packets)
+        with pipeline.database.transaction() as conn:
+            built_with.append((events, conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0]))
+        return events
+
+    monkeypatch.setattr(incidents, "run_pipeline", spy)
+    settings = make_settings("quick", packets=400, hosts=50, repetitions=1, warmup=0, only=("incidents.pipeline",),
+                             output_dir=tmp_path, event_share=0.05)
+    result, _ = run_suite(settings, io.StringIO())
+    assert result.errors == []
+    (events_off, incidents_off), (events_on, incidents_on) = built_with
+    assert events_off == events_on > 0
+    assert incidents_off == 0 and incidents_on > 0
+    assert result.metric("incidents.pipeline.on.packets_per_second") is not None

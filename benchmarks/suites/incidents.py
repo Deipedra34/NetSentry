@@ -6,6 +6,8 @@
   (database.insert measures that).
 - A flood of new sources: more actors than the correlator may keep open,
   so most events take the overflow path. A check confirms the bound.
+- The whole engine pipeline with correlation off and on, on the profile
+  that raises the most events.
 """
 
 from __future__ import annotations
@@ -20,8 +22,11 @@ from benchmarks.context import BenchContext
 from benchmarks.registry import register
 from benchmarks.results import HIGHER_IS_BETTER
 from benchmarks.suites.database import fresh_database, insert_all, synthetic_events
+from benchmarks.suites.pipeline import Pipeline, build_pipeline, close_pipeline, pipeline_config, run_pipeline
 from src.database import Event
 
+# raises an event for about every fourth packet, so correlation weighs most
+PIPELINE_PROFILE = "dns_heavy"
 # actors in the flood benchmark per incident it may keep open
 FLOOD_FACTOR = 10
 NOW = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -105,4 +110,29 @@ def flood(ctx: BenchContext) -> list:
     # one overflow incident per stage comes on top of the limit
     ctx.check("incidents.flood.bounded", max(peaks) <= limit + 1,
               f"{max(peaks)} incidents open after {len(events)} new sources (limit {limit}, plus 1 overflow)")
+    return []
+
+
+@register("incidents", "pipeline", "the full engine pipeline with incident correlation off and on")
+def pipeline_cost(ctx: BenchContext) -> list:
+    if not available(ctx):
+        return []
+    from src.incidents.service import build_incident_service
+
+    config = pipeline_config(ctx)
+    packets = ctx.traffic(PIPELINE_PROFILE)
+    counter = iter(range(1_000_000))
+
+    def setup(correlating: bool) -> Pipeline:
+        built = build_pipeline(config, ctx.scratch / f"incidents-{next(counter)}.db")
+        if correlating:
+            built.engine.incidents = build_incident_service(built.database, config)
+        return built
+
+    for label, correlating in (("off", False), ("on", True)):
+        timing = ctx.runner.measure(partial(run_pipeline, packets=packets), setup=partial(setup, correlating),
+                                    teardown=close_pipeline)
+        ctx.metric(f"incidents.pipeline.{label}.packets_per_second", "packets/s", HIGHER_IS_BETTER,
+                   timing.rates(len(packets)), params={"packets": len(packets), "events": timing.results[0]},
+                   description=f"the full pipeline on {PIPELINE_PROFILE}, incident correlation {label}")
     return []
