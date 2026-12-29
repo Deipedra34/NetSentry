@@ -227,7 +227,7 @@ and the size of each of its tables was sampled at 100 points:
 | `ROGUE_DHCPV6_SERVER` | `_cooldown._last` | 10,000 | 10,000 |
 
 No table grew past its cap, and no table without a cap kept growing.
-The two tables that did grow without limit before this release (the
+The two tables that did grow without limit before 3.7.0 (the
 ARP spoofing detector's bindings and the TLS anomaly detector's
 cooldowns) are now capped; see the CHANGELOG.
 
@@ -298,7 +298,42 @@ open client, CPU time per delivered event:
 Each event is read and serialized once per poll and only queued per
 client, so more clients cost little more in total.
 
-## Optimizations in this release
+## Incident correlation (3.8.0)
+
+Measured later than the rest of this document: 2026-12-29, the same
+machine but on battery and probably in low power mode, at the default
+scale (50,000 packets, 5,000
+events, 5 repetitions). Compare these figures with each other, not with
+the 200,000-packet tables above.
+
+| What | Result | CV |
+|---|---:|---:|
+| Stored events correlated, database on file | 1,314 events/s | 0.9% |
+| Stored events correlated, in memory | 12,395 events/s | 0.2% |
+| Events that each have a new source, 500 open incidents allowed, in memory | 20,270 events/s | 0.9% |
+| Full pipeline on `dns_heavy`, correlation off | 14,366 packets/s | 0.6% |
+| Full pipeline on `dns_heavy`, correlation on | 7,096 packets/s | 1.3% |
+
+- **It costs per event, not per packet**: about 0.7 ms for each stored
+  event here, because every event's incident is a second database commit
+  after the event's own. Packets that raise no event cost next to
+  nothing.
+- **`dns_heavy` is the worst case**, not a typical one: about every tenth
+  packet raises an event (4,850 of 50,000), and correlating them halves
+  the throughput. On `benign_mix`, where one packet in about 160 raised an
+  event above, the same cost per event is about 5 µs per packet.
+- After the 5,000 new sources, 501 incidents were open: the 500 allowed
+  and one overflow incident.
+- If a sensor stores hundreds of events per second and can't keep up, fix
+  the detector that raises them first; `incidents.enabled: false` removes
+  this cost.
+
+The same run compared the engine pipeline on all seven profiles, the
+database inserts, SIEM forwarding and the live stream between 3.7.0 and
+this version, with correlation not connected: all 24 metrics were within
+5% (tolerance 10%), so nothing else became slower.
+
+## Optimizations in 3.7.0
 
 `python -m benchmarks profile --quick` on the full pipeline showed two
 hotspots. Both were fixed in their own commit, with a test that checks

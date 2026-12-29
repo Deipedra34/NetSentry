@@ -3516,6 +3516,9 @@ Tuning, in order of effect:
 - Prune old events if the dashboard is slow: its counts and timelines
   grow with the table.
 - Keep plugins few and cheap: the first one costs about 6 µs per packet.
+- [Incident correlation](#incident-correlation) costs about 0.7 ms per
+  stored event (not per packet), a little more than storing it: it matters
+  only with hundreds of events per second.
 
 **More:** [docs/performance.md](docs/performance.md) has every table, the
 limits of these numbers and a safe recipe for measuring capture on your
