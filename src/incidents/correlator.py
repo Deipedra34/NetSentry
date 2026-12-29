@@ -83,14 +83,15 @@ class Correlator:
         self._victims: Dict[str, Tuple[int, datetime]] = {}
         self._overflow_warned: Optional[datetime] = None
         with self.database.transaction() as conn:
-            self._load(conn)
+            self.load_in(conn)
 
     @property
     def open_count(self) -> int:
         """How many open incidents are held in memory."""
         return len(self._open)
 
-    def _load(self, conn: sqlite3.Connection) -> None:
+    def load_in(self, conn: sqlite3.Connection) -> None:
+        """Replaces what is held in memory with the database's state."""
         self._open = {incident.actor_key: incident for incident in store.open_incidents(conn)}
         self._idle_queue = [(incident.last_seen, key) for key, incident in self._open.items()]
         heapq.heapify(self._idle_queue)
@@ -127,7 +128,7 @@ class Correlator:
                     return action(conn)
             except BaseException:
                 with self.database.transaction() as conn:
-                    self._load(conn)
+                    self.load_in(conn)
                 raise
 
     def close_idle_in(self, conn: sqlite3.Connection, now: datetime) -> List[IncidentChange]:
