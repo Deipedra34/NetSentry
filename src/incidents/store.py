@@ -11,7 +11,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.database import Database
 from src.incidents.models import ANALYST_STATUSES, SYSTEM_STATUSES, Incident
@@ -158,6 +158,21 @@ def latest_for_actor(conn: sqlite3.Connection, actor_key: str) -> Optional[Incid
         "SELECT * FROM incidents WHERE actor_key = ? ORDER BY last_seen DESC, id DESC LIMIT 1", (actor_key,)
     ).fetchone()
     return _row(row) if row else None
+
+
+def recent_victims(
+    conn: sqlite3.Connection, event_types: Sequence[str], limit: int
+) -> List[Tuple[int, str, str, datetime]]:
+    """(incident id, event type, details, time) of the newest linked events
+    of event_types, newest first; overflow incidents are left out."""
+    marks = ", ".join("?" for _ in event_types)
+    rows = conn.execute(
+        "SELECT l.incident_id, e.event_type, e.details, e.timestamp FROM incident_events l "
+        "JOIN events e ON e.id = l.event_id JOIN incidents i ON i.id = l.incident_id "
+        f"WHERE e.event_type IN ({marks}) AND i.overflow = 0 ORDER BY e.id DESC LIMIT ?",
+        (*event_types, limit),
+    )
+    return [(row[0], row[1], row[2], datetime.fromisoformat(row[3])) for row in rows]
 
 
 def _where(filters: IncidentFilter) -> Tuple[str, List[Any]]:

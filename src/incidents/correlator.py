@@ -17,14 +17,14 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Tuple
 
-from src.addresses import DEFAULT_AGGREGATE_PREFIX_LENGTH, canonical_or_raw
+from src.addresses import DEFAULT_AGGREGATE_PREFIX_LENGTH, canonical, canonical_or_raw, in_networks, parse_networks
 from src.config import IncidentsConfig
 from src.database import Database, Event
 from src.incidents import store
-from src.incidents.actors import OVERFLOW_PREFIX, actor_key
+from src.incidents.actors import OVERFLOW_PREFIX, VICTIM_TYPES, actor_key, destination
 from src.incidents.models import Incident
 from src.incidents.scoring import intel_flagged, never_lower, score, severity_rank
-from src.incidents.stages import StageTable
+from src.incidents.stages import StageTable, stage_rank
 from src.notifications import event_level
 
 logger = logging.getLogger("netsentry.incidents")
@@ -60,6 +60,7 @@ class Correlator:
         database: Database,
         settings: IncidentsConfig,
         prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH,
+        whitelist: Optional[List[str]] = None,
     ) -> None:
         self.database = database
         self.settings = settings
@@ -73,6 +74,13 @@ class Correlator:
         # (a last_seen it once had, actor key) per open incident, earliest
         # first, so an idle check looks only at the ones that may be due
         self._idle_queue: List[Tuple[datetime, str]] = []
+        self._pivot_window = timedelta(seconds=settings.pivot_window_seconds)
+        # shared infrastructure (a DNS server, the gateway): everyone talks
+        # to it, so it never links two incidents
+        self._whitelist = parse_networks(whitelist or [])
+        # a victim's address -> (the incident it was a victim in, when);
+        # least recently attacked first, at most max_open_incidents
+        self._victims: Dict[str, Tuple[int, datetime]] = {}
         self._overflow_warned: Optional[datetime] = None
         with self.database.transaction() as conn:
             self._load(conn)
@@ -86,6 +94,11 @@ class Correlator:
         self._open = {incident.actor_key: incident for incident in store.open_incidents(conn)}
         self._idle_queue = [(incident.last_seen, key) for key, incident in self._open.items()]
         heapq.heapify(self._idle_queue)
+        self._victims = {}
+        if self.settings.link_by_host:
+            recent = store.recent_victims(conn, sorted(VICTIM_TYPES), self.settings.max_open_incidents)
+            for incident_id, event_type, details, when in reversed(recent):
+                self._remember_victim(incident_id, event_type, details, _utc(when))
 
     def process(self, event: Event) -> List[IncidentChange]:
         """Adds one committed event (it must have its id) to the incident it
@@ -148,8 +161,56 @@ class Correlator:
             incident = self._joinable(conn, key, when)
         if incident is None:
             incident = self._new(conn, key, event.id, when, changes)
-        changes.append(self._add(conn, incident, event, stage, when))
+        source = self._pivot_source(conn, incident, event, stage, when)
+        if source is not None:
+            incident.pivot_from = source.id
+        change = self._add(conn, incident, event, stage, when)
+        changes.append(change)
+        if source is not None:
+            changes.append(self._mark_progressed(conn, source))
+        if self.settings.link_by_host and not incident.overflow and change.incident.id is not None:
+            self._remember_victim(change.incident.id, event.event_type, event.details, when)
         return changes
+
+    def _remember_victim(self, incident_id: int, event_type: str, details: str, when: datetime) -> None:
+        victim = destination(event_type, details) if event_type in VICTIM_TYPES else None
+        if victim is None or in_networks(victim, self._whitelist):
+            return
+        self._victims.pop(victim, None)
+        self._victims[victim] = (incident_id, when)
+        if len(self._victims) > self.settings.max_open_incidents:
+            del self._victims[next(iter(self._victims))]
+
+    def _pivot_source(
+        self, conn: sqlite3.Connection, incident: Incident, event: Event, stage: str, when: datetime
+    ) -> Optional[Incident]:
+        """The incident this event's source was a victim of, if the event
+        is the source acting at a later stage than that incident reached:
+        the attacker seems to have moved on to the victim."""
+        rank = stage_rank(stage)
+        if rank is None or incident.pivot_from is not None or not incident.actor_key.startswith(("ip:", "net:")):
+            return None
+        host = canonical(event.source_ip)
+        victim = self._victims.get(host) if host is not None else None
+        if victim is None or not timedelta(0) <= when - victim[1] <= self._pivot_window:
+            return None
+        source = store.get_incident(conn, victim[0])
+        if source is None or source.id == incident.id or (incident.id is not None and source.pivot_from == incident.id):
+            return None
+        reached = [stage_rank(name) for name in source.stages]
+        return source if all(other is None or rank > other for other in reached) else None
+
+    def _mark_progressed(self, conn: sqlite3.Connection, source: Incident) -> IncidentChange:
+        """Raises the score of an incident that led to another one."""
+        before = severity_rank(source.severity)
+        source.progressed = True
+        source.score = never_lower(source.score, score(
+            source.max_event_severity, len(source.stages), source.event_count, source.score.intel > 0, True
+        ))
+        store.update_incident(conn, source)
+        if source.actor_key in self._open and self._open[source.actor_key].id == source.id:
+            self._open[source.actor_key] = source
+        return IncidentChange(UPDATED, source, severity_rank(source.severity) > before)
 
     def _fits(self, incident: Incident, when: datetime) -> bool:
         """Within window_seconds of the incident on either side: events can

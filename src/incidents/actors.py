@@ -36,6 +36,9 @@ LINK_LAYER_MACS: Dict[str, Tuple[Pattern[str], ...]] = {
 }
 # floods are keyed by their target: their sources are commonly spoofed
 FLOOD_TYPES = frozenset({"SYN_FLOOD", "ICMP_FLOOD"})
+# event types whose destination is a victim, which may be taken over and
+# act for the attacker next; a beacon's destination is the attacker's own
+VICTIM_TYPES = FLOOD_TYPES | {"BRUTE_FORCE"}
 _TARGET = re.compile(rf"\(target {_ADDRESS}\)")
 # where a built-in event names the host it was aimed at
 DESTINATIONS: Dict[str, Pattern[str]] = {
