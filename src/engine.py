@@ -39,6 +39,7 @@ from src.siem.dispatcher import SiemForwarder
 from src.threat_intel import ThreatIntelLookup
 
 if TYPE_CHECKING:
+    from src.incidents.service import IncidentService
     from src.plugins.host import PluginHost
 
 logger = logging.getLogger("netsentry.engine")
@@ -290,6 +291,7 @@ class DetectionEngine:
         report_scheduler: ReportScheduler | None = None,
         siem: SiemForwarder | None = None,
         plugin_host: Optional[PluginHost] = None,
+        incidents: Optional[IncidentService] = None,
     ) -> None:
         # detectors should already be built/configured by build_detectors() before
         # they get here, this class doesn't do any of that itself
@@ -306,6 +308,8 @@ class DetectionEngine:
         # custom detector plugins (src/plugins/), run after the built-in
         # detectors; None when plugins are disabled
         self.plugin_host = plugin_host
+        # incident correlation (src/incidents/); None when it is disabled
+        self.incidents = incidents
         self._packet_count = 0
         self._event_count = 0
 
@@ -346,6 +350,12 @@ class DetectionEngine:
                 self.report_scheduler.maybe_run()
             except Exception:  # noqa: BLE001 - report failures must not affect capture
                 logger.warning("ReportScheduler raised an exception", exc_info=True)
+        if self.incidents is not None:
+            # closes idle incidents also while nothing raises events
+            try:
+                self.incidents.tick()
+            except Exception:  # noqa: BLE001 - correlation failures must not affect capture
+                logger.exception("IncidentService raised an exception")
         if self.plugin_host is not None:
             # on_tick piggybacks on packets like the checks above, whatever
             # their source; at most about once a second
@@ -401,6 +411,13 @@ class DetectionEngine:
             event.source_ip,
             event.details,
         )
+        if self.incidents is not None:
+            # after the lookups above, so the cache already has this
+            # source's threat intel
+            try:
+                self.incidents.handle(event)
+            except Exception:  # noqa: BLE001 - correlation failures must not affect capture
+                logger.exception("IncidentService raised an exception")
         if self.siem is not None:
             # only queues the event; delivery runs on the
             # forwarder's own threads, never in the capture path
