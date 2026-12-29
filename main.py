@@ -47,6 +47,7 @@ from src.config import Config, check_incidents_config, check_ipv6_config, load_c
 from src.database import Database
 from src.engine import DETECTOR_NAMES, DetectionEngine, build_detectors
 from src.geoip import GeoIPLookup
+from src.incidents import cli as incidents_cli
 from src.incidents.service import build_incident_service
 from src.logging_config import setup_logging
 from src.notifications import NotificationDispatcher
@@ -251,8 +252,10 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "--audit-log", action="store_true", help="Show the block management audit log, newest first."
     )
     blocks_group.add_argument(
-        "--limit", type=int, metavar="N", help="How many --audit-log entries to show (default 50)."
+        "--limit", type=int, metavar="N",
+        help="How many --audit-log entries or --list-incidents rows to show (default 50).",
     )
+    incidents_cli.add_arguments(parser)
     return parser.parse_args(argv)
 
 
@@ -361,7 +364,7 @@ def run_block_command(args: argparse.Namespace, config: Config, database: Databa
         print("Error: --duration and --reason only apply to --block.", file=sys.stderr)
         return 1
     if args.limit is not None and not args.audit_log:
-        print("Error: --limit only applies to --audit-log.", file=sys.stderr)
+        print("Error: --limit only applies to --audit-log and --list-incidents.", file=sys.stderr)
         return 1
     if not (args.block or args.unblock or args.list_blocks or args.audit_log):
         return 1
@@ -733,6 +736,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     if _wants_user_command(args) or args.role:
         try:
             return run_user_command(args, config, database)
+        finally:
+            database.close()
+
+    # before the block commands, which share --limit
+    if incidents_cli.wants_command(args):
+        try:
+            return incidents_cli.run_command(args, config, database)
         finally:
             database.close()
 
