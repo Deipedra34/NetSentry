@@ -43,3 +43,78 @@ def test_attach_event_links_each_event_once() -> None:
         assert store.attach_event(conn, item.id, event.id, "reconnaissance") is True
         assert store.attach_event(conn, item.id, event.id, "reconnaissance") is False
         assert store.linked_count(conn, item.id) == 1
+
+
+def _filled() -> Database:
+    database = Database(":memory:")
+    with database.transaction() as conn:
+        store.insert_incident(conn, incident(actor_key="ip:10.0.0.1", first_seen=at(0), last_seen=at(10),
+                                             score=Score(base=10), event_count=3))
+        store.insert_incident(conn, incident(actor_key="ip:10.0.0.2", first_seen=at(100), last_seen=at(500),
+                                             stages=["reconnaissance", "impact"], score=Score(base=75),
+                                             event_count=9))
+        store.insert_incident(conn, incident(actor_key="ip:10.0.0.3", first_seen=at(200), last_seen=at(300),
+                                             status="closed", closed_at=at(400), analyst_status="resolved",
+                                             score=Score(base=55), event_count=1))
+    return database
+
+
+def _actors(items: list) -> list:
+    return [item.actor_key[3:] for item in items]
+
+
+def test_list_sorts_and_counts() -> None:
+    items, total = store.IncidentStore(_filled()).list()
+    assert total == 3
+    assert _actors(items) == ["10.0.0.2", "10.0.0.3", "10.0.0.1"]
+    by_score, _ = store.IncidentStore(_filled()).list(sort="score")
+    assert _actors(by_score) == ["10.0.0.2", "10.0.0.3", "10.0.0.1"]
+    by_events, _ = store.IncidentStore(_filled()).list(sort="events")
+    assert _actors(by_events) == ["10.0.0.2", "10.0.0.1", "10.0.0.3"]
+    by_first, _ = store.IncidentStore(_filled()).list(sort="first_seen")
+    assert _actors(by_first) == ["10.0.0.3", "10.0.0.2", "10.0.0.1"]
+    unknown, _ = store.IncidentStore(_filled()).list(sort="score; DROP TABLE incidents")
+    assert _actors(unknown) == ["10.0.0.2", "10.0.0.3", "10.0.0.1"]
+
+
+def test_list_filters() -> None:
+    incidents = store.IncidentStore(_filled())
+    F = store.IncidentFilter
+    assert _actors(incidents.list(F(status="closed"))[0]) == ["10.0.0.3"]
+    assert _actors(incidents.list(F(analyst_status="new"))[0]) == ["10.0.0.2", "10.0.0.1"]
+    assert _actors(incidents.list(F(severity="critical"))[0]) == ["10.0.0.2"]
+    assert _actors(incidents.list(F(stage="impact"))[0]) == ["10.0.0.2"]
+    assert _actors(incidents.list(F(actor="ip:10.0.0.1"))[0]) == ["10.0.0.1"]
+    assert _actors(incidents.list(F(since=at(250)))[0]) == ["10.0.0.2", "10.0.0.3"]
+    assert _actors(incidents.list(F(until=at(150)))[0]) == ["10.0.0.2", "10.0.0.1"]
+    # values that aren't known statuses, severities or stages filter nothing
+    assert incidents.list(F(status="x", severity="'", stage="%"))[1] == 3
+
+
+def test_list_pages() -> None:
+    incidents = store.IncidentStore(_filled())
+    page, total = incidents.list(limit=1, offset=1)
+    assert total == 3 and _actors(page) == ["10.0.0.3"]
+    assert len(incidents.list(limit=0)[0]) == 1
+    assert len(incidents.list(limit=10**6, offset=-4)[0]) == 3
+
+
+def test_events_timeline_and_pivots() -> None:
+    database = Database(":memory:")
+    first = log(database, "PORT_SCAN", "10.0.0.1", 0)
+    second = log(database, "BRUTE_FORCE", "10.0.0.1", 30)
+    third = log(database, "PORT_SCAN", "10.0.0.1", 60)
+    with database.transaction() as conn:
+        item = store.insert_incident(conn, incident(first_event_id=first.id))
+        store.attach_event(conn, item.id, first.id, "reconnaissance")
+        store.attach_event(conn, item.id, second.id, "credential_access")
+        store.attach_event(conn, item.id, third.id, "reconnaissance")
+        other = store.insert_incident(conn, incident(actor_key="ip:10.0.0.9", pivot_from=item.id))
+    incidents = store.IncidentStore(database)
+    events, total = incidents.events(item.id, limit=2)
+    assert total == 3
+    assert [(e["id"], e["stage"]) for e in events] == [(first.id, "reconnaissance"), (second.id, "credential_access")]
+    assert [e["id"] for e in incidents.events(item.id, limit=2, offset=2)[0]] == [third.id]
+    timeline = incidents.timeline(item.id)
+    assert [(row["stage"], row["events"]) for row in timeline] == [("reconnaissance", 2), ("credential_access", 1)]
+    assert incidents.pivots(item.id) == [other.id]

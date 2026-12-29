@@ -9,12 +9,14 @@ for everyone else.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
-from typing import Any, Optional, Tuple
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.database import Database
-from src.incidents.models import Incident
-from src.incidents.scoring import Score
+from src.incidents.models import ANALYST_STATUSES, SYSTEM_STATUSES, Incident
+from src.incidents.scoring import SEVERITIES, Score
+from src.incidents.stages import STAGES
 
 _COLUMNS = (
     "actor_key", "status", "analyst_status", "severity", "score", "score_base", "score_stages",
@@ -23,6 +25,27 @@ _COLUMNS = (
     "note", "fingerprint",
 )
 # ?sort= value -> ORDER BY clause; never built from request text
+SORTS: Dict[str, str] = {
+    "last_seen": "last_seen DESC, id DESC",
+    "first_seen": "first_seen DESC, id DESC",
+    "score": "score DESC, last_seen DESC, id DESC",
+    "events": "event_count DESC, id DESC",
+    "id": "id DESC",
+}
+MAX_PAGE_SIZE = 200
+
+
+@dataclass
+class IncidentFilter:
+    """Filters for list_incidents(); None means any."""
+
+    status: Optional[str] = None
+    analyst_status: Optional[str] = None
+    severity: Optional[str] = None
+    stage: Optional[str] = None
+    actor: Optional[str] = None
+    since: Optional[datetime] = None
+    until: Optional[datetime] = None
 
 
 def _values(incident: Incident) -> Tuple[Any, ...]:
@@ -96,6 +119,90 @@ def get_incident(conn: sqlite3.Connection, incident_id: int) -> Optional[Inciden
     return _row(row) if row else None
 
 
+def _where(filters: IncidentFilter) -> Tuple[str, List[Any]]:
+    clauses: List[str] = []
+    params: List[Any] = []
+    if filters.status in SYSTEM_STATUSES:
+        clauses.append("status = ?")
+        params.append(filters.status)
+    if filters.analyst_status in ANALYST_STATUSES:
+        clauses.append("analyst_status = ?")
+        params.append(filters.analyst_status)
+    if filters.severity in SEVERITIES:
+        clauses.append("severity = ?")
+        params.append(filters.severity)
+    if filters.stage in STAGES:
+        clauses.append("(',' || stages || ',') LIKE ?")
+        params.append(f"%,{filters.stage},%")
+    if filters.actor:
+        clauses.append("actor_key = ?")
+        params.append(filters.actor)
+    if filters.since is not None:
+        clauses.append("last_seen >= ?")
+        params.append(filters.since.astimezone(timezone.utc).isoformat())
+    if filters.until is not None:
+        clauses.append("first_seen < ?")
+        params.append(filters.until.astimezone(timezone.utc).isoformat())
+    return (" WHERE " + " AND ".join(clauses) if clauses else ""), params
+
+
+def list_incidents(
+    conn: sqlite3.Connection,
+    filters: Optional[IncidentFilter] = None,
+    limit: int = 50,
+    offset: int = 0,
+    sort: str = "last_seen",
+) -> Tuple[List[Incident], int]:
+    """A page of incidents matching filters and how many match in all.
+    Unknown filter values are ignored, an unknown sort falls back to
+    last_seen; limit is clamped to 1..MAX_PAGE_SIZE."""
+    where, params = _where(filters or IncidentFilter())
+    order = SORTS.get(sort, SORTS["last_seen"])
+    limit = min(max(int(limit), 1), MAX_PAGE_SIZE)
+    offset = max(int(offset), 0)
+    rows = conn.execute(
+        f"SELECT * FROM incidents{where} ORDER BY {order} LIMIT ? OFFSET ?", (*params, limit, offset)
+    ).fetchall()
+    total = conn.execute(f"SELECT COUNT(*) FROM incidents{where}", params).fetchone()[0]
+    return [_row(row) for row in rows], int(total)
+
+
+def incident_events(
+    conn: sqlite3.Connection, incident_id: int, limit: int = 50, offset: int = 0
+) -> Tuple[List[Dict[str, Any]], int]:
+    """A page of an incident's linked events, oldest first, with each
+    event's stage, and how many are linked in all."""
+    limit = min(max(int(limit), 1), MAX_PAGE_SIZE)
+    rows = conn.execute(
+        "SELECT e.id, e.timestamp, e.source_ip, e.event_type, e.details, l.stage FROM incident_events l "
+        "JOIN events e ON e.id = l.event_id WHERE l.incident_id = ? ORDER BY e.id LIMIT ? OFFSET ?",
+        (incident_id, limit, max(int(offset), 0)),
+    ).fetchall()
+    events = [
+        {key: row[key] for key in ("id", "timestamp", "source_ip", "event_type", "details", "stage")}
+        for row in rows
+    ]
+    return events, linked_count(conn, incident_id)
+
+
+def pivots_into(conn: sqlite3.Connection, incident_id: int) -> List[int]:
+    """Ids of incidents linked to this one as pivots from it."""
+    rows = conn.execute("SELECT id FROM incidents WHERE pivot_from = ? ORDER BY id", (incident_id,))
+    return [row[0] for row in rows]
+
+
+def stage_timeline(conn: sqlite3.Connection, incident_id: int) -> List[Dict[str, Any]]:
+    """Per stage: first and last event time and how many linked events,
+    earliest stage first."""
+    rows = conn.execute(
+        "SELECT l.stage, MIN(e.timestamp) AS first, MAX(e.timestamp) AS last, COUNT(*) AS n "
+        "FROM incident_events l JOIN events e ON e.id = l.event_id WHERE l.incident_id = ? "
+        "GROUP BY l.stage ORDER BY first",
+        (incident_id,),
+    ).fetchall()
+    return [{"stage": row["stage"], "first": row["first"], "last": row["last"], "events": row["n"]} for row in rows]
+
+
 class IncidentStore:
     """The functions above, each in its own transaction."""
 
@@ -105,3 +212,20 @@ class IncidentStore:
     def get(self, incident_id: int) -> Optional[Incident]:
         with self.database.transaction() as conn:
             return get_incident(conn, incident_id)
+
+    def list(self, filters: Optional[IncidentFilter] = None, limit: int = 50, offset: int = 0,
+             sort: str = "last_seen") -> Tuple[List[Incident], int]:
+        with self.database.transaction() as conn:
+            return list_incidents(conn, filters, limit, offset, sort)
+
+    def events(self, incident_id: int, limit: int = 50, offset: int = 0) -> Tuple[List[Dict[str, Any]], int]:
+        with self.database.transaction() as conn:
+            return incident_events(conn, incident_id, limit, offset)
+
+    def timeline(self, incident_id: int) -> List[Dict[str, Any]]:
+        with self.database.transaction() as conn:
+            return stage_timeline(conn, incident_id)
+
+    def pivots(self, incident_id: int) -> List[int]:
+        with self.database.transaction() as conn:
+            return pivots_into(conn, incident_id)
