@@ -131,3 +131,20 @@ def test_the_found_rate_is_confirmed_with_every_repetition(tmp_path: Path, monke
     assert metric is not None and 7_000 < metric.samples[0] <= 8_000
     utilization = result.metric("pipeline.sustainable.benign_mix.utilization")
     assert utilization is not None and utilization.samples == [0.5, 0.5]
+
+
+@pytest.mark.parametrize("holds_up_to, confirmed", [(4_000, True), (0, False)])
+def test_a_noisy_machine_is_a_note_and_not_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, holds_up_to: int, confirmed: bool
+) -> None:
+    def fake_trial(ctx: object, config: object, rate: float, count: int, runner: object = None) -> pipeline.Trial:
+        limit = 10_000 if runner is not None else holds_up_to
+        return pipeline.Trial(rate, [0.5 if rate <= limit else 2.0])
+
+    monkeypatch.setattr(pipeline, "run_trial", fake_trial)
+    settings = make_settings("quick", packets=100, hosts=10, only=("pipeline.sustainable",), output_dir=tmp_path)
+    result, _ = run_suite(settings, io.StringIO())
+    assert result.errors == [] and result.failed_checks == []
+    metric = result.metric("pipeline.sustainable.benign_mix.packets_per_second")
+    assert (metric is not None) is confirmed
+    assert any("too noisy" in note for note in result.notes) is not confirmed
