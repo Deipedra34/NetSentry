@@ -812,6 +812,49 @@ class PluginsConfig:
 
 
 @dataclass
+class IncidentNotificationsConfig:
+    """Notifications about incidents (incidents.notifications) -- off by
+    default. Sent through the existing notification channels."""
+
+    enabled: bool = False
+    # incidents at this severity or above are announced
+    min_severity: str = "high"
+    # announce again when an open incident's severity goes up
+    notify_on_escalation: bool = True
+    # one notification per incident within this many seconds
+    cooldown_seconds: int = 600
+
+
+@dataclass
+class IncidentsConfig:
+    """Incident correlation -- see src/incidents/, docs/incidents.md and
+    docs/incidents-design.md. Unsafe values are clamped by
+    validate_incidents() below."""
+
+    enabled: bool = True
+    # an event joins its actor's incident when within this many seconds
+    # of the incident's last event
+    window_seconds: int = 900
+    # an incident with no new event for this long is closed
+    idle_close_seconds: int = 1800
+    # open incidents at most; past that, new actors share an overflow
+    # incident per stage
+    max_open_incidents: int = 5000
+    # events linked to one incident at most (its counts keep going up)
+    max_events_per_incident: int = 5000
+    # link an incident to the earlier one whose victim it came from
+    link_by_host: bool = True
+    pivot_window_seconds: int = 3600
+    # closed incidents are deleted after this many days; 0 keeps them
+    keep_days: int = 365
+    # event type -> stage, overriding the built-in table
+    stage_overrides: Dict[str, str] = field(default_factory=dict)
+    notifications: IncidentNotificationsConfig = field(default_factory=IncidentNotificationsConfig)
+    # send a summary event per incident change to the SIEM forwarder
+    siem_summary: bool = False
+
+
+@dataclass
 class Config:
     """Top-level NetSentry configuration."""
 
@@ -851,6 +894,7 @@ class Config:
     reports: ReportsConfig = field(default_factory=ReportsConfig)
     siem: SiemConfig = field(default_factory=SiemConfig)
     plugins: PluginsConfig = field(default_factory=PluginsConfig)
+    incidents: IncidentsConfig = field(default_factory=IncidentsConfig)
 
 
 def _merge_dataclass(instance: Any, overrides: Dict[str, Any]) -> Any:
