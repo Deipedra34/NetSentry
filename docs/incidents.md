@@ -167,3 +167,37 @@ the past as well, [rebuild](#rebuilding).
   `idle_close_seconds` with it so the incident stays open in between.
 - **Too many incidents of one kind:** first tune that detector or
   whitelist the source. Incidents only group what the detectors report.
+
+## Notifications
+
+With `incidents.notifications.enabled: true`, incidents at `min_severity`
+or above are announced on the channels that are on under
+`notifications` (Discord, Telegram, email, Slack, Teams), and again when
+their severity goes up, at most once per `cooldown_seconds` and
+incident. An escalation during that time is announced with the
+incident's next event after it. The message has the incident's title,
+severity, score, event count and stages, never event details or your
+note.
+
+They come on top of the notifications for single critical events, which
+work as before. Slack's and Teams' own `min_severity` applies too. After
+a restart, an incident that is still open may be announced once more.
+
+## SIEM
+
+With `incidents.siem_summary: true`, [SIEM forwarding](../README.md#siem-and-syslog-forwarding)
+also sends one summary event (`event_type` `incident`) when an incident
+opens, when its severity goes up and when it closes, to every
+destination whose `min_severity` it meets. Its fields are in the
+[field reference](../README.md#field-reference). Events that join an
+incident don't cause another summary; they are forwarded themselves, as
+before. The analyst's note is never sent.
+
+## Live stream and reports
+
+The incident cards on the main page follow the
+[live event stream](../README.md#live-event-stream), so they change
+within about a second; the incident list reloads every
+`web.refresh_interval` seconds. [PDF reports](../README.md#reports) have
+an *Incidents* section with the 15 highest-scoring incidents that had
+events in the period, without those marked `false_positive`.
