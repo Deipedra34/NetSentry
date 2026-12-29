@@ -118,3 +118,34 @@ def test_events_timeline_and_pivots() -> None:
     timeline = incidents.timeline(item.id)
     assert [(row["stage"], row["events"]) for row in timeline] == [("reconnaissance", 2), ("credential_access", 1)]
     assert incidents.pivots(item.id) == [other.id]
+
+
+def test_close_and_prune() -> None:
+    database = Database(":memory:")
+    event = log(database, "PORT_SCAN", "10.0.0.1", 0)
+    with database.transaction() as conn:
+        old = store.insert_incident(conn, incident(first_event_id=event.id))
+        store.attach_event(conn, old.id, event.id, "reconnaissance")
+        kept = store.insert_incident(conn, incident(actor_key="ip:10.0.0.2", pivot_from=old.id))
+        still_open = store.insert_incident(conn, incident(actor_key="ip:10.0.0.3"))
+        assert store.close_incident(conn, old.id, at(100)) is True
+        assert store.close_incident(conn, old.id, at(200)) is False
+        assert store.close_incident(conn, kept.id, at(5000)) is True
+        store.add_audit(conn, store.IncidentAuditEntry(at(1), "admin", "set_status", str(old.id), "", "ok"))
+        assert [i.id for i in store.open_incidents(conn)] == [still_open.id]
+        assert store.prune_closed(conn, at(1000)) == 1
+        assert store.get_incident(conn, old.id) is None
+        assert store.get_incident(conn, kept.id).pivot_from is None
+        assert store.linked_count(conn, old.id) == 0
+        assert store.audit_for(conn, old.id) == []
+    # the event itself is never deleted
+    assert [e.id for e in database.get_events()] == [event.id]
+
+
+def test_latest_for_actor() -> None:
+    database = Database(":memory:")
+    with database.transaction() as conn:
+        store.insert_incident(conn, incident())
+        second = store.insert_incident(conn, incident(first_event_id=2))
+        assert store.latest_for_actor(conn, "ip:192.0.2.1").id == second.id
+        assert store.latest_for_actor(conn, "ip:192.0.2.99") is None

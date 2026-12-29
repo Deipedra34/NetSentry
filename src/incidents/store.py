@@ -48,6 +48,30 @@ class IncidentFilter:
     until: Optional[datetime] = None
 
 
+@dataclass
+class IncidentAuditEntry:
+    """One analyst change to an incident."""
+
+    timestamp: datetime
+    actor: str
+    action: str
+    target: str
+    details: str
+    result: str
+    id: Optional[int] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "timestamp": self.timestamp.isoformat(),
+            "actor": self.actor,
+            "action": self.action,
+            "target": self.target,
+            "details": self.details,
+            "result": self.result,
+        }
+
+
 def _values(incident: Incident) -> Tuple[Any, ...]:
     score = incident.score
     return (
@@ -116,6 +140,18 @@ def linked_count(conn: sqlite3.Connection, incident_id: int) -> int:
 
 def get_incident(conn: sqlite3.Connection, incident_id: int) -> Optional[Incident]:
     row = conn.execute("SELECT * FROM incidents WHERE id = ?", (incident_id,)).fetchone()
+    return _row(row) if row else None
+
+
+def open_incidents(conn: sqlite3.Connection) -> List[Incident]:
+    """Every open incident, oldest first (the correlator's state at start)."""
+    return [_row(row) for row in conn.execute("SELECT * FROM incidents WHERE status = 'open' ORDER BY id")]
+
+
+def latest_for_actor(conn: sqlite3.Connection, actor_key: str) -> Optional[Incident]:
+    row = conn.execute(
+        "SELECT * FROM incidents WHERE actor_key = ? ORDER BY id DESC LIMIT 1", (actor_key,)
+    ).fetchone()
     return _row(row) if row else None
 
 
@@ -201,6 +237,54 @@ def stage_timeline(conn: sqlite3.Connection, incident_id: int) -> List[Dict[str,
         (incident_id,),
     ).fetchall()
     return [{"stage": row["stage"], "first": row["first"], "last": row["last"], "events": row["n"]} for row in rows]
+
+
+def close_incident(conn: sqlite3.Connection, incident_id: int, closed_at: datetime) -> bool:
+    """Marks an open incident closed; False if it wasn't open."""
+    cursor = conn.execute(
+        "UPDATE incidents SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'open'",
+        (closed_at.isoformat(), incident_id),
+    )
+    return cursor.rowcount == 1
+
+
+def prune_closed(conn: sqlite3.Connection, before: datetime) -> int:
+    """Deletes incidents closed before `before`, with their links and audit
+    entries; returns how many incidents. Events are never touched."""
+    ids = [row[0] for row in conn.execute(
+        "SELECT id FROM incidents WHERE status = 'closed' AND closed_at < ?", (before.isoformat(),)
+    )]
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        marks = ", ".join("?" for _ in chunk)
+        conn.execute(f"DELETE FROM incident_events WHERE incident_id IN ({marks})", chunk)
+        conn.execute(f"DELETE FROM incident_audit WHERE target IN ({marks})", [str(i) for i in chunk])
+        conn.execute(f"UPDATE incidents SET pivot_from = NULL WHERE pivot_from IN ({marks})", chunk)
+        conn.execute(f"DELETE FROM incidents WHERE id IN ({marks})", chunk)
+    return len(ids)
+
+
+def add_audit(conn: sqlite3.Connection, entry: IncidentAuditEntry) -> IncidentAuditEntry:
+    cursor = conn.execute(
+        "INSERT INTO incident_audit (timestamp, actor, action, target, details, result) VALUES (?, ?, ?, ?, ?, ?)",
+        (entry.timestamp.isoformat(), entry.actor, entry.action, entry.target, entry.details, entry.result),
+    )
+    entry.id = cursor.lastrowid
+    return entry
+
+
+def audit_for(conn: sqlite3.Connection, incident_id: int, limit: int = 100) -> List[IncidentAuditEntry]:
+    """An incident's audit entries, newest first."""
+    rows = conn.execute(
+        "SELECT * FROM incident_audit WHERE target = ? ORDER BY id DESC LIMIT ?", (str(incident_id), limit)
+    ).fetchall()
+    return [
+        IncidentAuditEntry(
+            id=row["id"], timestamp=datetime.fromisoformat(row["timestamp"]), actor=row["actor"],
+            action=row["action"], target=row["target"], details=row["details"], result=row["result"],
+        )
+        for row in rows
+    ]
 
 
 class IncidentStore:
