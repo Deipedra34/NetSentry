@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from src.auto_block import AutoBlocker
-from src.config import Config, check_ipv6_config, load_config
+from src.config import Config, check_incidents_config, check_ipv6_config, load_config
 from src.database import Database
 from src.engine import DETECTOR_NAMES, DetectionEngine, build_detectors
 from src.geoip import GeoIPLookup
@@ -702,7 +702,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return run_notify_test(config)
 
     logger.info("NetSentry starting up")
-    for warning in check_ipv6_config(config):
+    for warning in check_ipv6_config(config) + check_incidents_config(config):
         logger.warning(warning)
 
     if config.auto_block.enabled:
@@ -780,6 +780,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         from src.plugins.host import build_plugin_host
 
         plugin_host = build_plugin_host(config)
+    incidents = None
+    if config.incidents.enabled:
+        from src.incidents.service import IncidentService
+
+        incidents = IncidentService(database, config)
     engine = DetectionEngine(
         database,
         detectors,
@@ -792,6 +797,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         report_scheduler=report_scheduler,
         siem=siem,
         plugin_host=plugin_host,
+        incidents=incidents,
     )
 
     if args.web:
@@ -827,6 +833,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if plugin_host is not None:
             # never raises: one plugin's teardown can't stop the shutdown
             plugin_host.teardown()
+        if incidents is not None:
+            # frees the lease, so a restart correlates right away
+            incidents.close()
         if siem is not None:
             siem.close()
         notifier.close()
