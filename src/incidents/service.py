@@ -8,12 +8,17 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Callable, List, Optional
+from typing import TYPE_CHECKING, Callable, Iterable, List, Optional
 
 from src.config import Config
 from src.database import Database, Event
-from src.incidents.correlator import Correlator, IncidentChange
+from src.incidents.correlator import UPDATED, Correlator, IncidentChange
 from src.incidents.lease import CorrelatorLease
+from src.incidents.notify import IncidentNotifier
+
+if TYPE_CHECKING:
+    from src.notifications import NotificationDispatcher
+    from src.siem.dispatcher import SiemForwarder
 
 logger = logging.getLogger("netsentry.incidents")
 
@@ -31,12 +36,18 @@ class IncidentService:
     it (another NetSentry correlates into the same database) events are
     left alone, and the lease is tried again on every tick."""
 
-    def __init__(self, database: Database, config: Config, clock: Callable[[], datetime] = _now) -> None:
+    def __init__(
+        self,
+        database: Database,
+        config: Config,
+        clock: Callable[[], datetime] = _now,
+        listeners: Iterable[Listener] = (),
+    ) -> None:
         self.database = database
         self.config = config
         self.clock = clock
         self.lease = CorrelatorLease(database)
-        self.listeners: List[Listener] = []
+        self.listeners: List[Listener] = list(listeners)
         self._correlator: Optional[Correlator] = None
         self._waiting = False
         self._next_tick: Optional[datetime] = None
@@ -96,3 +107,35 @@ class IncidentService:
         """Stops correlating and releases the lease (shutdown)."""
         self._correlator = None
         self.lease.release()
+
+
+def siem_listener(siem: SiemForwarder) -> Listener:
+    """Forwards a summary when an incident opens, escalates or closes, not
+    for every event that joins one: the events are forwarded themselves."""
+
+    def forward(change: IncidentChange) -> None:
+        if change.kind == UPDATED and not change.escalated:
+            return
+        siem.forward_incident(change.incident, "escalated" if change.kind == UPDATED else change.kind)
+
+    return forward
+
+
+def build_incident_service(
+    database: Database,
+    config: Config,
+    notifier: Optional[NotificationDispatcher] = None,
+    siem: Optional[SiemForwarder] = None,
+    clock: Callable[[], datetime] = _now,
+) -> Optional[IncidentService]:
+    """The service with the outputs config.incidents asks for, or None
+    when incidents are disabled."""
+    settings = config.incidents
+    if not settings.enabled:
+        return None
+    listeners: List[Listener] = []
+    if settings.notifications.enabled and notifier is not None:
+        listeners.append(IncidentNotifier(settings.notifications, notifier.notify_incident, clock))
+    if settings.siem_summary and siem is not None:
+        listeners.append(siem_listener(siem))
+    return IncidentService(database, config, clock, listeners)

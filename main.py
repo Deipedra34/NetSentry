@@ -47,6 +47,7 @@ from src.config import Config, check_incidents_config, check_ipv6_config, load_c
 from src.database import Database
 from src.engine import DETECTOR_NAMES, DetectionEngine, build_detectors
 from src.geoip import GeoIPLookup
+from src.incidents.service import build_incident_service
 from src.logging_config import setup_logging
 from src.notifications import NotificationDispatcher
 from src.pcap_export import PcapExporter
@@ -780,11 +781,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         from src.plugins.host import build_plugin_host
 
         plugin_host = build_plugin_host(config)
-    incidents = None
-    if config.incidents.enabled:
-        from src.incidents.service import IncidentService
-
-        incidents = IncidentService(database, config)
+    incidents = build_incident_service(database, config, notifier=notifier, siem=siem)
     engine = DetectionEngine(
         database,
         detectors,
