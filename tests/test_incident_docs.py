@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from pathlib import Path
 
+import yaml
+
+from src.config import INCIDENT_NOTIFICATION_LIMITS, INCIDENTS_LIMITS, IncidentsConfig
 from src.incidents.scoring import BASE_POINTS, severity_for
 from src.incidents.stages import BUILTIN_STAGES, STAGE_LABELS
 
@@ -28,3 +32,17 @@ def test_the_severity_table_matches_the_code() -> None:
 def test_the_base_points_match_the_code() -> None:
     points = ", ".join(f"{name} {value}" for name, value in BASE_POINTS.items())
     assert f"| {points} |" in TEXT
+
+
+def test_every_setting_is_documented_with_its_default() -> None:
+    documented = dict(re.findall(r"^\| `([a-z_.]+)` \| `?([^|`]+?)`? \|", TEXT.split("## Settings")[1], re.MULTILINE))
+    defaults = dataclasses.asdict(IncidentsConfig())
+    defaults.update({f"notifications.{name}": value for name, value in defaults.pop("notifications").items()})
+    assert {name: yaml.safe_load(value) for name, value in documented.items() if name in defaults} == defaults
+
+
+def test_every_range_matches_the_code() -> None:
+    for name, (low, high) in {**INCIDENTS_LIMITS, "notifications.cooldown_seconds":
+                              INCIDENT_NOTIFICATION_LIMITS["cooldown_seconds"]}.items():
+        row = next(line for line in TEXT.splitlines() if line.startswith(f"| `{name}` |"))
+        assert row.split(" | ")[2].replace(",", "") == f"{low} to {high}", name

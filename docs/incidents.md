@@ -136,3 +136,34 @@ Viewers see everything but can't change it.
 
 An analyst status doesn't stop an incident: new events still join it and
 its score still counts.
+
+## Settings
+
+The `incidents` section of `config.yaml`. A value outside its range is
+moved to the nearest limit, with a warning at startup.
+
+| Setting | Default | Range | Meaning |
+|---|---|---|---|
+| `enabled` | `true` | | Off: no correlation, no pages, no API; everything else works as without it. Existing incidents stay in the database. |
+| `window_seconds` | 900 | 10 to 86,400 | How far an event may be from its actor's incident and still join it. |
+| `idle_close_seconds` | 1800 | 60 to 2,592,000 | An incident without new events for this long is closed. |
+| `max_open_incidents` | 5000 | 10 to 100,000 | Past this, new actors share one overflow incident per stage and window. |
+| `max_events_per_incident` | 5000 | 10 to 100,000 | Events linked to one incident at most. Later ones are still counted and scored. |
+| `link_by_host` | `true` | | Link a victim's own incident to the one it was attacked in. |
+| `pivot_window_seconds` | 3600 | 0 to 604,800 | How soon after the attack the victim must act for that. |
+| `keep_days` | 365 | 0 to 3650 | Closed incidents are deleted after this many days, with their notes and audit log. 0 keeps them. Events are never deleted by this. |
+| `stage_overrides` | `{}` | | Event type to stage, see [Stages](#stages). |
+| `siem_summary` | `false` | | See [SIEM](#siem). |
+| `notifications.enabled` | `false` | | See [Notifications](#notifications). |
+| `notifications.min_severity` | `high` | `low` to `critical` | Announce incidents at this severity or above. |
+| `notifications.notify_on_escalation` | `true` | | Announce again when the severity goes up. |
+| `notifications.cooldown_seconds` | 600 | 0 to 86,400 | At most one announcement per incident in this time. |
+
+Changed settings apply to new events after a restart. To apply them to
+the past as well, [rebuild](#rebuilding).
+
+- **Slow attackers** (one probe every half hour) end up in many small
+  incidents. Raise `window_seconds` above the attacker's pace, and
+  `idle_close_seconds` with it so the incident stays open in between.
+- **Too many incidents of one kind:** first tune that detector or
+  whitelist the source. Incidents only group what the detectors report.
