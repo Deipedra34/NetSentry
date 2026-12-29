@@ -22,6 +22,9 @@ from typing import Any, Dict, List, Optional, Tuple
 from src.addresses import parse_address
 from src.config import Config
 from src.database import Event
+from src.incidents.actors import describe
+from src.incidents.models import Incident
+from src.incidents.stages import stage_label
 from src.webhooks.alert import TEST_DETAILS, Alert, event_title, test_alert
 from src.webhooks.channel import WebhookChannel
 from src.webhooks.http import describe_result
@@ -94,6 +97,10 @@ EVENT_SEVERITY: Dict[str, str] = {
     "ROGUE_DHCPV6_SERVER": "high",
     "SYN_FLOOD": "critical",
 }
+
+
+# the event type notifications about incidents carry
+INCIDENT_TYPE = "INCIDENT"
 
 
 def _reason(exc: BaseException) -> str:
@@ -221,6 +228,51 @@ class NotificationDispatcher:
                 continue
             try:
                 alert = alert or self.alert_for(event)
+                channel.notify(alert)
+            except Exception:  # noqa: BLE001 - one bad channel must not affect the others
+                logger.warning("%s notification failed", channel.label, exc_info=True)
+
+    def notify_incident(self, incident: Incident) -> None:
+        """Announces an incident on every enabled channel. The caller
+        (src/incidents/notify.py) has applied incidents.notifications;
+        Slack and Teams also apply their own min_severity. The text is the
+        incident's template title and numbers, never event details or the
+        analyst's note, and is sanitized like any alert. Never raises."""
+        stages = ", ".join(stage_label(stage) for stage in incident.stages)
+        event = Event(
+            event_type=INCIDENT_TYPE,
+            source_ip=describe(incident.actor_key),
+            details=(
+                f"{incident.title}. Severity {incident.severity}, score {incident.score.total}/100, "
+                f"{incident.event_count} event(s). Stages: {stages}. Incident #{incident.id}"
+            ),
+            timestamp=incident.last_seen,
+            severity=incident.severity,
+        )
+        notifications = self.config.notifications
+        for enabled, send in (
+            (notifications.discord.enabled, self._send_discord),
+            (notifications.telegram.enabled, self._send_telegram),
+            (notifications.email.enabled, self._send_email),
+        ):
+            if enabled:
+                send(event)
+        alert = Alert(
+            event_type=INCIDENT_TYPE,
+            title=f"Incident #{incident.id}: {incident.severity}",
+            severity=incident.severity,
+            source_ip=event.source_ip,
+            timestamp=event.timestamp,
+            details=event.details,
+            sensor=self.sensor,
+        )
+        for channel in self.webhook_channels:
+            wanted = str(channel.min_severity).lower()
+            if not channel.usable or (
+                wanted in SEVERITY_LEVELS and SEVERITY_LEVELS.index(incident.severity) < SEVERITY_LEVELS.index(wanted)
+            ):
+                continue
+            try:
                 channel.notify(alert)
             except Exception:  # noqa: BLE001 - one bad channel must not affect the others
                 logger.warning("%s notification failed", channel.label, exc_info=True)
