@@ -29,8 +29,19 @@ def _is_loopback(address: Any) -> bool:
         return False
 
 
+def _is_route_query(family: int, proto: int) -> bool:
+    """A Linux NETLINK_ROUTE socket: it only talks to the local kernel
+    about interfaces and routes, never to a network. Importing Scapy opens
+    one, and its type is SOCK_RAW."""
+    netlink = getattr(socket, "AF_NETLINK", None)
+    return netlink is not None and family == netlink and proto == getattr(socket, "NETLINK_ROUTE", 0)
+
+
 class _GuardedSocket(socket.socket):
     def __init__(self, family: int = -1, type: int = -1, proto: int = -1, fileno: Any = None) -> None:
+        if _is_route_query(family, proto):
+            super().__init__(family, type, proto, fileno)
+            return
         if type != -1 and (type & getattr(socket, "SOCK_RAW", 3)) == getattr(socket, "SOCK_RAW", 3):
             raise NetworkRefused("benchmarks never open raw sockets")
         if family == getattr(socket, "AF_PACKET", object()):

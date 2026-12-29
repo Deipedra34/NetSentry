@@ -145,3 +145,16 @@ def test_scale_counts_can_be_overridden(fake_suite: None, tmp_path: Path) -> Non
     settings = json.loads(path.read_text(encoding="utf-8"))["settings"]
     assert (settings["parse_packets"], settings["insert_events"], settings["flood_packets"]) == (20, 30, 1300)
     assert cli.main(["run", "--quick", "--flood-packets", "1", "--only", "demo.count"], io.StringIO()) == 2
+
+
+def test_guard_lets_scapy_ask_the_linux_kernel_for_its_routes(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list = []
+    monkeypatch.setattr(socket, "AF_NETLINK", 16, raising=False)
+    monkeypatch.setattr(socket, "NETLINK_ROUTE", 0, raising=False)
+    monkeypatch.setattr(socket.socket, "__init__", lambda self, *args: opened.append(args[:3]))
+    with guard_network():
+        socket.socket(16, socket.SOCK_RAW, 0)
+        # any other netlink protocol (packet logging, for one) stays refused
+        with pytest.raises(NetworkRefused):
+            socket.socket(16, socket.SOCK_RAW, 5)
+    assert opened == [(16, socket.SOCK_RAW, 0)]
