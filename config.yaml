@@ -620,6 +620,28 @@ plugins:
 #       max_errors: 10 # disabled for the run after more errors than this...
 #       error_window_seconds: 300 # ...within this many seconds
 
+# Incident correlation: groups the events of one attacker (or the floods at
+# one target) into incidents with a stage timeline and a score from 0 to
+# 100, on the dashboard's Incidents page. Works on stored events only and
+# never blocks anything. See README.md "Incident Correlation" and
+# docs/incidents.md.
+incidents:
+  enabled: true
+  window_seconds: 900 # an event joins its actor's incident when this close to its other events
+  idle_close_seconds: 1800 # an incident without new events for this long is closed
+  max_open_incidents: 5000 # past this, new actors share one overflow incident per stage
+  max_events_per_incident: 5000 # events linked to one incident at most; it keeps counting
+  link_by_host: true # link a victim's own incident to the one it was attacked in...
+  pivot_window_seconds: 3600 # ...when it acts within this long of the attack
+  keep_days: 365 # closed incidents are deleted after this many days; 0 = never (events are kept)
+  stage_overrides: {} # event type -> stage, e.g. {TLS_ANOMALY: anomaly}
+  notifications: # through the channels enabled under "notifications"
+    enabled: false
+    min_severity: high # low, medium, high or critical
+    notify_on_escalation: true # again when an incident's severity goes up
+    cooldown_seconds: 600 # per incident
+  siem_summary: false # also send a summary to the SIEM when an incident opens, escalates or closes
+
 # Manual blocking from the dashboard's Blocked IPs page (/blocks) and the
 # CLI (--block, --unblock): block or unblock IPs and CIDR ranges by hand,
 # change how long a block lasts, and review the block history and an audit

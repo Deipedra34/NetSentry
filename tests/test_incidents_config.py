@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
+
+import yaml
 
 from src.config import (
     IncidentNotificationsConfig,
@@ -117,3 +120,9 @@ def test_check_incidents_config() -> None:
     config = load_config(None)
     config.incidents.window_seconds = 0
     assert len(check_incidents_config(config)) == 1
+
+
+def test_the_shipped_config_lists_every_setting_with_its_default() -> None:
+    path = Path(__file__).resolve().parent.parent / "config.yaml"
+    section = yaml.safe_load(path.read_text(encoding="utf-8"))["incidents"]
+    assert section == dataclasses.asdict(IncidentsConfig())
