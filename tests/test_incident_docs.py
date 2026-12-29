@@ -9,8 +9,11 @@ from pathlib import Path
 import yaml
 
 from src.config import INCIDENT_NOTIFICATION_LIMITS, INCIDENTS_LIMITS, IncidentsConfig
+from src.database import Database
 from src.incidents.scoring import BASE_POINTS, severity_for
 from src.incidents.stages import BUILTIN_STAGES, STAGE_LABELS
+from src.incidents.store import SORTS
+from src.web import create_app
 
 TEXT = (Path(__file__).resolve().parent.parent / "docs" / "incidents.md").read_text(encoding="utf-8")
 
@@ -46,3 +49,15 @@ def test_every_range_matches_the_code() -> None:
                               INCIDENT_NOTIFICATION_LIMITS["cooldown_seconds"]}.items():
         row = next(line for line in TEXT.splitlines() if line.startswith(f"| `{name}` |"))
         assert row.split(" | ")[2].replace(",", "") == f"{low} to {high}", name
+
+
+def test_every_endpoint_is_documented(tmp_path: Path) -> None:
+    app = create_app(Database(tmp_path / "e.db"), incidents_config=IncidentsConfig())
+    routes = {rule.rule.replace("<int:incident_id>", "<id>") for rule in app.url_map.iter_rules()
+              if rule.rule.startswith("/api/incidents")}
+    assert routes and routes <= set(re.findall(r"`(?:GET|POST) (/api/incidents[^`]*)`", TEXT))
+
+
+def test_every_sort_order_is_documented() -> None:
+    listed = TEXT.split("`sort`")[1].split(")")[0]
+    assert set(re.findall(r"`(\w+)`", listed)) == set(SORTS)

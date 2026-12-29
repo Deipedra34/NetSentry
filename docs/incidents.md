@@ -201,3 +201,35 @@ within about a second; the incident list reloads every
 `web.refresh_interval` seconds. [PDF reports](../README.md#reports) have
 an *Incidents* section with the 15 highest-scoring incidents that had
 events in the period, without those marked `false_positive`.
+
+## API
+
+Reading is open to every signed-in user (to everyone who can reach the
+dashboard when accounts are off):
+
+| Request | Returns |
+|---|---|
+| `GET /api/incidents` | A page of incidents: `entries`, `page`, `per_page`, `total`, `pages`, and the `summary` below |
+| `GET /api/incidents/summary` | How many incidents are open, in all (`open`) and per severity |
+| `GET /api/incidents/<id>` | One incident with its `timeline`, the ids of incidents it `led_to`, its `audit` log, and its `host`'s cached threat intel and block |
+| `GET /api/incidents/<id>/events` | A page of its linked events, oldest first |
+
+`GET /api/incidents` takes `page`, `per_page` (at most 100), `sort`
+(`last_seen`, `first_seen`, `score`, `events` or `id`, highest or newest
+first) and the filters `status`,
+`analyst_status`, `severity`, `stage`, `actor`, `since` and `until` (ISO
+8601; without a time zone they are UTC). `actor` is a plain address or
+one of the keys the API returns, such as `net:2001:db8:1::/64`,
+`mac:02:00:00:00:00:01` or `victim:192.0.2.20`. An unknown value is a
+`400` that names the parameter.
+
+Two requests change something, for admins only, with the
+`X-CSRF-Token` header the dashboard's other writes use:
+
+| Request | Body |
+|---|---|
+| `POST /api/incidents/<id>/status` | `{"status": "acknowledged"}` |
+| `POST /api/incidents/<id>/note` | `{"note": "..."}`, empty to clear it |
+
+Both answer with the changed incident. Nothing in the API deletes an
+incident.
