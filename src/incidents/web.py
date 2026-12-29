@@ -10,15 +10,20 @@ from flask import Flask, jsonify, request
 
 from src.auth import login_required
 from src.database import Database
-from src.incidents.models import ANALYST_STATUSES, SYSTEM_STATUSES
+from src.incidents.actors import host_of
+from src.incidents.models import ANALYST_STATUSES, SYSTEM_STATUSES, Incident
 from src.incidents.scoring import SEVERITIES
 from src.incidents.stages import STAGES
 from src.incidents.store import SORTS, IncidentFilter, IncidentStore
+from src.threat_intel import format_summary
 
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
 # nothing valid is longer ("net:" and an IPv6 prefix)
 MAX_ACTOR_LENGTH = 80
+# the largest id sqlite can store
+MAX_ID = 2**63 - 1
+NOT_FOUND = "There is no such incident."
 # parameter -> the values it may have
 _CHOICES: Dict[str, Tuple[str, ...]] = {
     "status": SYSTEM_STATUSES,
@@ -82,6 +87,22 @@ def _paged(entries: List[Dict[str, Any]], total: int, page: int, per_page: int) 
     }
 
 
+def _host(database: Database, incident: Incident) -> Optional[Dict[str, Any]]:
+    """What the database already knows about the incident's host: cached
+    threat intel and its active block. None for an actor that isn't one
+    address. Never causes a lookup."""
+    address = host_of(incident.actor_key)
+    if address is None:
+        return None
+    intel = database.get_threat_intel(address)
+    block = database.get_active_block(address)
+    return {
+        "address": address,
+        "threat_intel": (format_summary(intel) or None) if intel is not None else None,
+        "block": block.to_dict() if block is not None else None,
+    }
+
+
 def init_incidents(app: Flask, database: Database) -> None:
     """Registers the endpoints. Reading is for everyone signed in."""
     incidents = IncidentStore(database)
@@ -101,3 +122,29 @@ def init_incidents(app: Flask, database: Database) -> None:
         payload = _paged([item.to_dict() for item in items], total, page, per_page)
         payload["summary"] = incidents.summary()
         return jsonify(payload)
+
+    @app.route("/api/incidents/<int:incident_id>")
+    @login_required
+    def api_incident(incident_id: int) -> Any:
+        """One incident with its stage timeline, linked incidents, audit
+        log, and its host's cached threat intel and active block."""
+        incident = incidents.get(incident_id) if incident_id <= MAX_ID else None
+        if incident is None:
+            return jsonify({"error": NOT_FOUND}), 404
+        payload = incident.to_dict()
+        payload["timeline"] = incidents.timeline(incident_id)
+        payload["led_to"] = incidents.pivots(incident_id)
+        payload["audit"] = [entry.to_dict() for entry in incidents.audit(incident_id)]
+        payload["host"] = _host(database, incident)
+        return jsonify(payload)
+
+    @app.route("/api/incidents/<int:incident_id>/events")
+    @login_required
+    def api_incident_events(incident_id: int) -> Any:
+        """The incident's linked events, oldest first, paginated. At most
+        max_events_per_incident are linked, however many it counts."""
+        if incident_id > MAX_ID or incidents.get(incident_id) is None:
+            return jsonify({"error": NOT_FOUND}), 404
+        page, per_page = _page()
+        events, total = incidents.events(incident_id, limit=per_page, offset=(page - 1) * per_page)
+        return jsonify(_paged(events, total, page, per_page))
