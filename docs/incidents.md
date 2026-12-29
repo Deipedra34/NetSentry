@@ -102,3 +102,37 @@ is a sum of parts, all shown on the incident's page:
 - It never goes down as events arrive, so a sorted list doesn't jump
   around. Only a rebuild computes it from scratch.
 - It is a rule of thumb, not a probability that something is an attack.
+
+## On the dashboard
+
+- The **Open Incidents** and **High or Critical** cards on the main page
+  count open incidents and lead to the list.
+- **Incidents** (`/incidents`) lists them with severity, score, stages,
+  event count and status. Filter by status, analyst status, severity and
+  stage; the filters are in the page's address, so a view can be
+  bookmarked.
+- An incident's own page shows where its score comes from, a timeline by
+  stage, the linked events, the incidents it follows or led to, the
+  host's cached threat intel and active block, and the audit log.
+
+### Working through incidents
+
+Besides open and closed, which NetSentry sets itself, each incident has a
+status of yours:
+
+| Analyst status | Use it for |
+|---|---|
+| `new` | not looked at yet (the default) |
+| `acknowledged` | someone is on it |
+| `resolved` | dealt with |
+| `false_positive` | not an attack; left out of PDF reports |
+
+You can also keep a note of up to 1000 characters, as plain text.
+Changing either needs the admin role, and each change is written to the
+incident's audit log with the user and time (for notes, only that the
+note changed, not its text). With dashboard accounts off, changes work
+only on a dashboard that listens on localhost, from that machine.
+Viewers see everything but can't change it.
+
+An analyst status doesn't stop an incident: new events still join it and
+its score still counts.
