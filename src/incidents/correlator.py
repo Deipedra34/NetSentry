@@ -94,6 +94,14 @@ class Correlator:
         the caller's clock provides."""
         return self._run(lambda conn: self.close_idle_in(conn, _utc(now)))
 
+    def prune(self, now: datetime) -> int:
+        """Deletes incidents closed more than keep_days before now; returns
+        how many. With keep_days 0 everything is kept."""
+        if self.settings.keep_days <= 0:
+            return 0
+        with self._lock, self.database.transaction() as conn:
+            return store.prune_closed(conn, _utc(now) - timedelta(days=self.settings.keep_days))
+
     def _run(self, action: Callable[[sqlite3.Connection], List[IncidentChange]]) -> List[IncidentChange]:
         """action in one transaction; if it fails nothing of it is kept, in
         the database or in memory."""

@@ -57,3 +57,23 @@ def test_the_idle_check_survives_a_restart() -> None:
     database = Database(":memory:")
     feed(correlator(database), "PORT_SCAN", A, 0)
     assert len(correlator(database).close_idle(at(5000))) == 1
+
+
+def test_retention_deletes_only_old_closed_incidents() -> None:
+    day = 86400
+    target = correlator(Database(":memory:"), keep_days=30)
+    feed(target, "PORT_SCAN", A, 0)
+    target.close_idle(at(5000))
+    feed(target, "PORT_SCAN", B, 5000)
+    assert target.prune(at(30 * day)) == 0
+    assert target.prune(at(31 * day)) == 1
+    items, total = IncidentStore(target.database).list()
+    assert total == 1 and items[0].status == "open"
+    assert target.database.count_events() == 2
+
+
+def test_keep_days_zero_keeps_everything() -> None:
+    target = correlator(Database(":memory:"), keep_days=0)
+    feed(target, "PORT_SCAN", A, 0)
+    target.close_idle(at(5000))
+    assert target.prune(at(10**8)) == 0
