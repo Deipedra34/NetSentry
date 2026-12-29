@@ -300,6 +300,67 @@ CREATE TABLE IF NOT EXISTS block_history (
 );
 CREATE INDEX IF NOT EXISTS idx_block_history_removed_at ON block_history (removed_at);
 
+-- incidents (src/incidents/): derived from events, which they never
+-- change; --rebuild-incidents recomputes them. New tables only, so an
+-- existing database just gains them
+CREATE TABLE IF NOT EXISTS incidents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_key TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    analyst_status TEXT NOT NULL DEFAULT 'new'
+        CHECK (analyst_status IN ('new', 'acknowledged', 'resolved', 'false_positive')),
+    severity TEXT NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    score_base INTEGER NOT NULL DEFAULT 0,
+    score_stages INTEGER NOT NULL DEFAULT 0,
+    score_volume INTEGER NOT NULL DEFAULT 0,
+    score_intel INTEGER NOT NULL DEFAULT 0,
+    score_progression INTEGER NOT NULL DEFAULT 0,
+    max_event_severity TEXT NOT NULL,
+    -- comma-separated, in the order first seen
+    stages TEXT NOT NULL,
+    event_count INTEGER NOT NULL DEFAULT 0,
+    first_event_id INTEGER NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    closed_at TEXT,
+    progressed INTEGER NOT NULL DEFAULT 0,
+    pivot_from INTEGER,
+    overflow INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    fingerprint TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_incidents_actor_key ON incidents (actor_key);
+CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents (status);
+CREATE INDEX IF NOT EXISTS idx_incidents_severity ON incidents (severity);
+CREATE INDEX IF NOT EXISTS idx_incidents_last_seen ON incidents (last_seen);
+
+CREATE TABLE IF NOT EXISTS incident_events (
+    incident_id INTEGER NOT NULL,
+    event_id INTEGER NOT NULL,
+    stage TEXT NOT NULL,
+    PRIMARY KEY (incident_id, event_id)
+);
+CREATE INDEX IF NOT EXISTS idx_incident_events_event_id ON incident_events (event_id);
+
+-- analyst changes to incidents, append-only like block_audit
+CREATE TABLE IF NOT EXISTS incident_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    result TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_incident_audit_target ON incident_audit (target);
+
+-- which process may correlate into this database (one at a time)
+CREATE TABLE IF NOT EXISTS incident_lease (
+    name TEXT PRIMARY KEY,
+    holder TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
 """
 
 _USER_COLUMNS = "id, username, password_hash, role, created_at, last_login_at, disabled"
