@@ -1,0 +1,88 @@
+{% extends "auth_base.html" %}
+{% block title %}Incidents &middot; NetSentry{% endblock %}
+{% block styles %}{% include "incident_styles.css.html" %}{% endblock %}
+{% block header_right %}
+<div class="user-nav">
+  {% if current_user %}<span>{{ current_user.username }} &middot; {{ current_user.role }}</span>{% endif %}
+  <a class="button" href="/">Dashboard</a>
+</div>
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>Incidents</h2>
+  <span class="muted" id="last-updated">loading&hellip;</span>
+</div>
+<div id="flash" class="message" hidden></div>
+<form class="filters" id="filters">
+  {% for name, label, values in filters %}
+  <select name="{{ name }}" aria-label="{{ label }}">
+    <option value="">{{ label }}: any</option>
+    {% for value, text in values %}<option value="{{ value }}">{{ text }}</option>{% endfor %}
+  </select>
+  {% endfor %}
+  <input type="text" name="actor" maxlength="80" placeholder="Actor, e.g. 203.0.113.5" aria-label="Actor">
+  <select name="sort" aria-label="Sort by">
+    <option value="last_seen">Most recent first</option>
+    <option value="score">Highest score first</option>
+    <option value="events">Most events first</option>
+    <option value="first_seen">Newest first</option>
+  </select>
+  <button type="submit" class="button">Apply</button>
+</form>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Severity</th><th>Score</th><th>Incident</th><th>Stages</th><th>Events</th><th>Last seen</th><th>Status</th></tr>
+    </thead>
+    <tbody id="incidents-body"><tr><td colspan="7" class="empty">Loading&hellip;</td></tr></tbody>
+  </table>
+</div>
+<div class="pager" id="incidents-pager"></div>
+<script>
+const STAGE_LABELS = {{ stage_labels|tojson }};
+const REFRESH_MS = {{ refresh_interval|tojson }} * 1000;
+{% include "incident_script.js.html" %}
+let currentPage = 1;
+
+function incidentRow(incident) {
+  const row = el("tr");
+  const severity = el("td");
+  severity.appendChild(badge(incident.severity));
+  const title = el("td");
+  title.appendChild(incidentLink(incident.id, `#${incident.id} ${incident.title}`));
+  const stages = el("td");
+  for (const stage of incident.stages) stages.appendChild(el("span", stageLabel(stage), "badge"));
+  const status = el("td");
+  status.append(badge(incident.status), badge(incident.analyst_status));
+  row.append(severity, el("td", incident.score), title, stages, el("td", incident.event_count),
+             el("td", formatTime(incident.last_seen)), status);
+  return row;
+}
+
+async function load(page) {
+  const query = new URLSearchParams();
+  for (const [name, value] of new FormData(document.getElementById("filters"))) if (value) query.set(name, value);
+  query.set("page", page);
+  try {
+    const data = await api("/api/incidents?" + query);
+    currentPage = data.page;
+    const body = document.getElementById("incidents-body");
+    if (data.entries.length) body.replaceChildren(...data.entries.map(incidentRow));
+    else emptyRow(body, 7, "No incidents match.");
+    pager("incidents-pager", data, "Newer", "Older", load);
+    document.getElementById("last-updated").textContent =
+      `${data.summary.open} open, updated ${new Date().toLocaleTimeString()}`;
+    document.getElementById("flash").hidden = true;
+  } catch (error) {
+    showMessage(error.message, "error");
+  }
+}
+
+document.getElementById("filters").addEventListener("submit", (event) => {
+  event.preventDefault();
+  load(1);
+});
+load(1);
+setInterval(() => { if (!document.hidden) load(currentPage); }, Math.max(REFRESH_MS, 1000));
+</script>
+{% endblock %}

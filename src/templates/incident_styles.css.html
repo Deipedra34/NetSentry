@@ -1,0 +1,24 @@
+{# styles shared by incidents.html and incident.html, inside auth_base.html's styles block #}
+  .user-nav { display: flex; align-items: center; gap: 0.6rem; font-size: 0.85rem; color: var(--muted); }
+  .user-nav form { margin: 0; }
+  .page-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
+  h2 { font-size: 1.05rem; margin: 0; }
+  h3 { font-size: 0.95rem; margin: 1.75rem 0 0.6rem; }
+  [hidden] { display: none !important; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+  thead th { text-align: left; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); }
+  tbody td { padding: 0.65rem 1rem; border-bottom: 1px solid var(--border); font-size: 0.88rem; vertical-align: top; overflow-wrap: anywhere; }
+  tbody tr:last-child td { border-bottom: none; }
+  td.empty { text-align: center; color: var(--muted); padding: 1.5rem; }
+  td.nowrap { white-space: nowrap; }
+  a.incident-link { color: var(--text); }
+  a.incident-link:hover { color: var(--accent); }
+  .badge { display: inline-block; padding: 0.2rem 0.55rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600; margin: 0 0.25rem 0.2rem 0; white-space: nowrap; background: rgba(138,150,173,0.15); color: var(--muted); }
+  .badge.critical { background: rgba(239,91,91,0.15); color: var(--danger); }
+  .badge.high { background: rgba(240,169,60,0.15); color: var(--warn); }
+  .badge.medium { background: rgba(91,141,239,0.15); color: var(--info); }
+  .badge.open { background: rgba(79,209,197,0.12); color: var(--accent); }
+  .filters { display: flex; gap: 0.6rem; align-items: center; margin: 0 0 0.75rem; flex-wrap: wrap; font-size: 0.85rem; }
+  .filters select, .filters input { padding: 0.3rem 0.5rem; font-size: 0.82rem; }
+  .pager { display: flex; gap: 0.6rem; align-items: center; justify-content: flex-end; margin-top: 0.75rem; font-size: 0.85rem; }

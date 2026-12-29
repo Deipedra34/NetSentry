@@ -1,0 +1,68 @@
+{# helpers shared by incidents.html and incident.html, inside a script element #}
+// Every value from the server is put on the page with textContent, never
+// as HTML, so nothing stored can inject markup.
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (className) node.className = className;
+  return node;
+}
+
+function formatTime(iso) {
+  return iso ? new Date(iso).toLocaleString() : "—";
+}
+
+// only known severities and statuses become a class name
+function badge(text) {
+  const known = ["critical", "high", "medium", "low", "open", "closed"].includes(text);
+  return el("span", String(text).replaceAll("_", " "), "badge" + (known ? " " + text : ""));
+}
+
+function stageLabel(stage) {
+  return Object.hasOwn(STAGE_LABELS, stage) ? STAGE_LABELS[stage] : "Other";
+}
+
+function incidentLink(id, text) {
+  const link = el("a", text, "incident-link");
+  link.href = "/incidents/" + Number(id);
+  return link;
+}
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  if (response.status === 401) {
+    window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname);
+    throw new Error("signed out");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Request failed (HTTP ${response.status}).`);
+  return data;
+}
+
+function showMessage(text, kind) {
+  const flash = document.getElementById("flash");
+  flash.textContent = text;
+  flash.className = "message " + kind;
+  flash.hidden = false;
+}
+
+function emptyRow(body, columns, text) {
+  const row = el("tr");
+  const cell = el("td", text, "empty");
+  cell.colSpan = columns;
+  row.appendChild(cell);
+  body.replaceChildren(row);
+}
+
+function pager(id, data, previous, following, onPage) {
+  const back = el("button", "← " + previous, "button");
+  back.type = "button";
+  back.disabled = data.page <= 1;
+  back.addEventListener("click", () => onPage(data.page - 1));
+  const forward = el("button", following + " →", "button");
+  forward.type = "button";
+  forward.disabled = data.page >= data.pages;
+  forward.addEventListener("click", () => onPage(data.page + 1));
+  const position = el("span", `Page ${data.page} of ${data.pages} (${data.total} total)`, "muted");
+  document.getElementById(id).replaceChildren(back, position, forward);
+}

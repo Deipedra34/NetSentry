@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from functools import wraps
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from flask import Flask, g, jsonify, request
+from flask import Flask, g, jsonify, render_template, request
 
 from src.auth import CSRF_HEADER, admin_required, login_required
 from src.block_management import ACTOR_LOCAL
@@ -18,7 +18,7 @@ from src.incidents.actors import host_of
 from src.incidents.analyst import IncidentNotFound, set_note, set_status
 from src.incidents.models import ANALYST_STATUSES, MAX_NOTE_LENGTH, SYSTEM_STATUSES, Incident
 from src.incidents.scoring import SEVERITIES
-from src.incidents.stages import STAGES
+from src.incidents.stages import STAGE_LABELS, STAGES
 from src.incidents.store import SORTS, IncidentFilter, IncidentStore
 from src.threat_intel import format_summary
 from src.web import LOCAL_CSRF_REFUSED, _is_local_request
@@ -161,6 +161,21 @@ def init_incidents(app: Flask, database: Database, auth_enabled: bool = False, b
     def _body() -> Dict[str, Any]:
         body = request.get_json(silent=True)
         return body if isinstance(body, dict) else {}
+
+    @app.route("/incidents")
+    @login_required
+    def incidents_page() -> Any:
+        """The incident list. The page loads its rows from the API."""
+        return render_template(
+            "incidents.html",
+            refresh_interval=app.config["NETSENTRY_REFRESH_INTERVAL"],
+            stage_labels=STAGE_LABELS,
+            filters=[
+                (name, label, [(value, value.replace("_", " ").capitalize()) for value in _CHOICES[name]])
+                for name, label in (("status", "Status"), ("analyst_status", "Analyst status"),
+                                    ("severity", "Severity"), ("stage", "Stage"))
+            ],
+        )
 
     @app.route("/api/incidents")
     @login_required
