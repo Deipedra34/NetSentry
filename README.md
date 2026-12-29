@@ -1220,6 +1220,9 @@ notifications:
     use_tls: true
 ```
 
+Incidents can be announced on the same channels, on top of single events:
+see `incidents.notifications` in [docs/incidents.md](docs/incidents.md#notifications).
+
 ---
 
 ## Slack and Microsoft Teams Notifications
@@ -2011,6 +2014,8 @@ events database.
 - **Blocked IPs:** [auto-block](#automatic-blocking)'s current blocks, and
   which of them were applied during the period. Blocks that were already
   lifted again aren't kept anywhere, so they don't appear.
+- **Incidents:** the 15 highest-scoring [incidents](#incident-correlation)
+  with events in the period, without those marked false positive.
 - **Notable events:** critical events first, newest first, capped at
   `max_notable_events`.
 
