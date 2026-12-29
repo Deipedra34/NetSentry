@@ -2418,6 +2418,7 @@ left out, never sent as `null`.
 | `details` | The human-readable details, including any GeoIP and threat intel text. |
 | `source_country`, `source_country_code`, `source_city`, `source_asn`, `source_as_org` | GeoIP fields, with [GeoIP enrichment](#geoip-enrichment) on. Also `destination_*`. |
 | `source_abuse_score`, `source_abuse_reports`, `source_vt_malicious`, `source_vt_engines` | AbuseIPDB and VirusTotal results, with [threat intel](#threat-intelligence-lookups) on. Also `destination_*`. |
+| `incident_id`, `incident_change`, `incident_status`, `incident_actor`, `incident_score`, `incident_stages`, `incident_event_count`, `incident_first_seen` | Only on [incident](#incident-correlation) summaries (`event_type` `incident`, with `incidents.siem_summary` on). The change is `opened`, `escalated` or `closed`; the stages are comma-separated. |
 | `truncated` | `true` if the event was shortened to fit the size limit. |
 | `test` | `true` only on the `--siem-test` event. |
 | `netsentry_version` | The NetSentry version that sent it. |
@@ -2432,7 +2433,8 @@ same under `destination.*`, `network.transport`, `observer.name`/
 `hostname`/`product`/`vendor`/`version`/`type` (`ids`),
 `observer.ingress.interface.name`, `ecs.version`, and `tags`. NetSentry's
 own extras are under `netsentry.*`: `schema_version`, `severity`,
-`threat_intel.source`/`destination`, `truncated`, and `test`.
+`threat_intel.source`/`destination`, `incident.*` (on incident
+summaries), `truncated`, and `test`.
 
 **CEF.** The header is `CEF:0|NetSentry|NetSentry|<version>|<event type>|<event name>|<severity 0-10>|`.
 The extension uses:
@@ -2454,6 +2456,7 @@ The extension uses:
 | `cn1` / `cn2` (`sourceAbuseScore` / `sourceVirusTotalMalicious`) | Threat intel for the source |
 | `cn3` (`destinationAbuseScore`) | Threat intel for the destination |
 | `flexNumber1` (`schemaVersion`) | The schema version |
+| `flexNumber2` (`incidentId`), `flexString1` (`incidentChange`) | On incident summaries: the incident and what happened to it |
 | `msg` | The details text (always last) |
 
 **RFC 5424.** PRI from `facility` and the severity, the timestamp in UTC,
