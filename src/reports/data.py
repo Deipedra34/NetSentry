@@ -15,11 +15,13 @@ import re
 import sqlite3
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Dict, List, Optional, Tuple
 
 from src.database import BlockedIP, Database, Event, ThreatIntelResult
+from src.incidents.models import Incident
+from src.incidents.store import IncidentFilter, IncidentStore
 from src.notifications import CRITICAL_EVENT_TYPES, is_critical_type
 from src.web import EVENT_TYPES
 
@@ -379,6 +381,17 @@ def summary(database: Database, period: ReportPeriod, by_type: Optional[Dict[str
     )
 
 
+# rows of the report's incidents table
+MAX_INCIDENTS = 15
+
+
+def incidents(database: Database, period: ReportPeriod, limit: int = MAX_INCIDENTS) -> Tuple[List[Incident], int]:
+    """The highest-scoring incidents with events in the period, and how
+    many there are. False positives are left out."""
+    window = IncidentFilter(since=_utc(period.start), until=_utc(period.end), exclude_false_positives=True)
+    return IncidentStore(database).list(window, limit=limit, sort="score")
+
+
 @dataclass
 class ReportData:
     """Everything one report shows -- what src/reports/pdf.py lays out."""
@@ -393,6 +406,10 @@ class ReportData:
     flagged_ips: List[FlaggedIP]
     blocks: BlockSummary
     notable_events: List[Event]
+    # incidents active in the period, highest score first, and how many
+    # there are in all; empty when incidents are disabled
+    incidents: List[Incident] = field(default_factory=list)
+    total_incidents: int = 0
 
     @property
     def is_empty(self) -> bool:
@@ -409,6 +426,7 @@ def collect_report_data(
 ) -> ReportData:
     """Runs every report query for the period."""
     by_type = events_by_type(database, period)
+    top_incidents, total_incidents = incidents(database, period)
     return ReportData(
         period=period,
         generated_at=generated_at or datetime.now(period.end.tzinfo),
@@ -420,4 +438,6 @@ def collect_report_data(
         flagged_ips=flagged_ips(database, period),
         blocks=blocks(database, period),
         notable_events=notable_events(database, period, max_notable_events),
+        incidents=top_incidents,
+        total_incidents=total_incidents,
     )

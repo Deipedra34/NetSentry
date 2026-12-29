@@ -439,6 +439,31 @@ def _blocks_section(data: ReportData) -> List[Flowable]:
     ]
 
 
+def _incidents_section(data: ReportData) -> List[Flowable]:
+    if not data.incidents:
+        return []
+    rows: List[List[Any]] = [["Incident", "Severity", "Score", "Events", "Last seen", "Status"]]
+    for incident in data.incidents:
+        rows.append([
+            _cell(f"#{incident.id} {incident.title}"),
+            incident.severity,
+            str(incident.score.total),
+            str(incident.event_count),
+            _local_time(data, incident.last_seen),
+            f"{incident.status}, {incident.analyst_status.replace('_', ' ')}",
+        ])
+    note = (
+        f"The {len(data.incidents)} highest-scoring of {data.total_incidents} incidents with events in this "
+        "period; those marked false positive are left out. Counts and scores cover each whole incident."
+    )
+    return [
+        _heading("Incidents"),
+        _table(rows, [0.36, 0.1, 0.08, 0.09, 0.17, 0.2], align_right=[2, 3]),
+        Spacer(1, 1.5 * mm),
+        Paragraph(_text(note), STYLES["note"]),
+    ]
+
+
 # characters of an event's details shown before it's cut off
 MAX_DETAILS_LENGTH = 300
 
@@ -514,6 +539,7 @@ def build_story(data: ReportData) -> List[Flowable]:
         _summary_section,
         _types_section,
         _timeline_section,
+        _incidents_section,
         _sources_section,
         _countries_section,
         _threat_intel_section,

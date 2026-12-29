@@ -49,6 +49,7 @@ class IncidentFilter:
     actor: Optional[str] = None
     since: Optional[datetime] = None
     until: Optional[datetime] = None
+    exclude_false_positives: bool = False
 
 
 @dataclass
@@ -206,6 +207,8 @@ def _where(filters: IncidentFilter) -> Tuple[str, List[Any]]:
     if filters.analyst_status in ANALYST_STATUSES:
         clauses.append("analyst_status = ?")
         params.append(filters.analyst_status)
+    if filters.exclude_false_positives:
+        clauses.append("analyst_status != 'false_positive'")
     if filters.severity in SEVERITIES:
         clauses.append("severity = ?")
         params.append(filters.severity)
