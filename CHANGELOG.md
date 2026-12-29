@@ -7,6 +7,58 @@ dates; the entries are taken from the commit history of each tag.
 
 ## [Unreleased]
 
+### Added
+
+- **Incident correlation**, on by default: events of the same actor are
+  grouped into incidents with a stage timeline, a score from 0 to 100 and
+  a severity. The actor is the source address, its network for IPv6, the
+  MAC address for DHCP, NDP and router advertisement attacks, and the
+  target for floods. The incident of a host that was brute forced or
+  flooded and then acts itself is linked to the one it was attacked in.
+  Correlation reads stored events only, is bounded in memory and in the
+  database, and never blocks anything. See `docs/incidents.md` and
+  `docs/incidents-design.md`. The stage model is a simplified one, not
+  the official MITRE ATT&CK matrix.
+- An **Incidents** page and a page per incident on the dashboard, with
+  summary cards on the main page. Admins can set an analyst status
+  (`new`, `acknowledged`, `resolved`, `false_positive`) and write a note;
+  both are audited.
+- `/api/incidents`, `/api/incidents/summary`, `/api/incidents/<id>` and
+  `/api/incidents/<id>/events`, and `POST` endpoints for status and note.
+- `--list-incidents`, `--show-incident`, `--set-incident-status` and
+  `--rebuild-incidents`, which recomputes every incident from the stored
+  events and keeps the analysts' work.
+- An `incident` event on the live stream, an Incidents section in PDF
+  reports, and, off by default, incident notifications and SIEM summaries.
+- An `incidents` section in `config.yaml`. An existing configuration
+  needs no change.
+- Plugins can declare a `stage` for each event type.
+- Benchmarks for correlation: `incidents.correlate`, `incidents.flood`
+  and `incidents.pipeline`.
+
+### Changed
+
+- The details of `SYN_FLOOD` and `ICMP_FLOOD` events end with the address
+  the flood was aimed at when it was detected, as `(target 192.0.2.20)`.
+- The benchmark workflow runs the quick scale by default, on scheduled
+  runs too, and reports a regression as a warning in the job summary. Only
+  a real error fails it.
+
+### Fixed
+
+- The benchmarks' network guard refused the netlink socket Scapy opens on
+  Linux when it is imported, which failed the scheduled workflow run.
+- A sustainable rate that couldn't be confirmed is a note in the benchmark
+  result instead of a failed check.
+- The benchmark workflow no longer fails when there is no earlier release
+  tag to compare with; it measures the current commit only.
+
+### Upgrading
+
+- The database gains four tables when it is first opened; the events table
+  is not changed. Only new events are correlated until you run
+  `python main.py --rebuild-incidents` once, with NetSentry stopped.
+
 ## [3.7.0] - 2026-12-24
 
 ### Added
