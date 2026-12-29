@@ -1,0 +1,30 @@
+"""The incident correlation benchmarks on tiny counts."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import pytest
+
+from benchmarks.context import BenchContext, run_suite
+from benchmarks.results import Result
+from benchmarks.settings import make_settings
+from benchmarks.suites import incidents
+
+
+def test_correlating_is_measured_on_file_and_in_memory(tmp_path: Path) -> None:
+    settings = make_settings("quick", insert_events=60, repetitions=1, warmup=0, only=("incidents.correlate",),
+                             output_dir=tmp_path)
+    result, _ = run_suite(settings, io.StringIO())
+    assert result.errors == []
+    for label in ("file", "memory"):
+        metric = result.metric(f"incidents.correlate.{label}.events_per_second")
+        assert metric is not None and metric.params["events"] == 60
+
+
+def test_code_without_incidents_is_noted_not_an_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(incidents, "find_spec", lambda name: None)
+    ctx = BenchContext(make_settings("quick", output_dir=tmp_path), Result({}, {}), tmp_path, io.StringIO())
+    assert incidents.correlate(ctx) == []
+    assert any("no incident correlation" in note for note in ctx.result.notes)
