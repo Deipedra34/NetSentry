@@ -219,15 +219,20 @@ characters stripped; the dashboard renders everything with
 ## Interfaces
 
 - API (read, any signed-in user): `/api/incidents`,
-  `/api/incidents/<id>`, `/api/incidents/<id>/events`.
+  `/api/incidents/summary`, `/api/incidents/<id>`,
+  `/api/incidents/<id>/events`.
 - API (admin, CSRF, audited): status and note changes. Refused when
   auth is off on a network-reachable dashboard, the block management
   rule. Incidents are never deleted through the API.
-- Live stream: `incident` messages for opened, updated and closed.
+- Live stream: `incident` messages for opened, updated and closed. The
+  stream finds them by a revision number each write raises, because the
+  writer may be another process.
 - Notifications (off by default): through the existing dispatcher, at
   `min_severity` and above, again on escalation, with a cooldown.
-- SIEM (off by default): an `incident` summary event; never the note.
-- PDF report: an "Incidents" section.
+- SIEM (off by default): an `incident` summary event when an incident
+  opens, escalates or closes, not for every event that joins it; never
+  the note.
+- PDF report: an "Incidents" section, without false positives.
 - CLI: `--list-incidents`, `--show-incident`, `--rebuild-incidents`,
   `--set-incident-status`.
 
