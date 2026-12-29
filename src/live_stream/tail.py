@@ -9,7 +9,7 @@ import logging
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import Callable, Dict, Optional, TypeVar
+from typing import Callable, Dict, Optional, Tuple, TypeVar
 
 from src.database import (
     Database,
@@ -18,6 +18,7 @@ from src.database import (
     query_latest_events,
     query_type_counts_between,
 )
+from src.incidents.store import ChangedIncidents, changed_after, summary_counts
 
 logger = logging.getLogger("netsentry.live_stream")
 
@@ -103,3 +104,16 @@ class TailReader:
         if self.uses_shared_connection:
             return self._database.event_type_counts_between(after_id, up_to_id)
         return self._read(lambda conn: query_type_counts_between(conn, after_id, up_to_id))
+
+    def incident_changes(self, after_revision: int, limit: int) -> Tuple[ChangedIncidents, Dict[str, int]]:
+        """Incidents changed after a revision, and the open ones per
+        severity."""
+
+        def query(conn: sqlite3.Connection) -> Tuple[ChangedIncidents, Dict[str, int]]:
+            conn.row_factory = sqlite3.Row
+            return changed_after(conn, after_revision, limit), summary_counts(conn)
+
+        if self.uses_shared_connection:
+            with self._database.transaction() as conn:
+                return query(conn)
+        return self._read(query)

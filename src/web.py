@@ -686,6 +686,7 @@ def _init_live_stream(
     settings: LiveStreamConfig,
     clock: Callable[[], float],
     auth_config: Optional[AuthConfig] = None,
+    incidents: bool = False,
 ) -> None:
     """/api/stream: new events pushed to the dashboard over Server-Sent
     Events, read from the database by one shared poller per process (see
@@ -702,7 +703,7 @@ def _init_live_stream(
 
     for warning in validate_live_stream(settings):
         logger.warning(warning)
-    hub = LiveStream(database, settings, clock=clock)
+    hub = LiveStream(database, settings, clock=clock, incidents=incidents)
     app.config["NETSENTRY_LIVE_STREAM"] = hub
 
     if auth_config is not None:
@@ -932,6 +933,7 @@ def create_app(  # nosec B107
         live_stream_config or LiveStreamConfig(),
         clock,
         auth_config if auth_enabled else None,
+        incidents=incidents_config.enabled,
     )
 
     live_settings = app.config["NETSENTRY_LIVE_STREAM"].settings

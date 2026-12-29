@@ -167,4 +167,4 @@ def test_control_payload_builders() -> None:
     }
     assert serializer.dropped_payload(12) == {"type": "dropped", "dropped": 12}
     assert serializer.auth_payload("expired") == {"type": "auth", "reason": "expired"}
-    assert serializer.EVENT_NAMES == {"hello", "event", "summary", "dropped", "auth"}
+    assert serializer.EVENT_NAMES == {"incident", "hello", "event", "summary", "dropped", "auth"}

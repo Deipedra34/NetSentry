@@ -15,6 +15,7 @@ import json
 from typing import Any, Dict, Optional
 
 from src.database import Event, ThreatIntelResult
+from src.incidents.models import Incident
 
 # the `event:` names the stream ever sends (the dashboard listens for each)
 EVENT_HELLO = "hello"
@@ -22,7 +23,8 @@ EVENT_EVENT = "event"
 EVENT_SUMMARY = "summary"
 EVENT_DROPPED = "dropped"
 EVENT_AUTH = "auth"
-EVENT_NAMES = frozenset({EVENT_HELLO, EVENT_EVENT, EVENT_SUMMARY, EVENT_DROPPED, EVENT_AUTH})
+EVENT_INCIDENT = "incident"
+EVENT_NAMES = frozenset({EVENT_HELLO, EVENT_EVENT, EVENT_SUMMARY, EVENT_DROPPED, EVENT_AUTH, EVENT_INCIDENT})
 
 HEARTBEAT = ": keep-alive\n\n"
 
@@ -75,6 +77,15 @@ def event_payload(event: Event, intel: Optional[ThreatIntelResult]) -> Dict[str,
     item = event.to_dict()
     item["threat_intel"] = intel.to_dict() if intel else None
     return item
+
+
+def incident_payload(incident: Incident, change: str, summary: Dict[str, int]) -> Dict[str, Any]:
+    """An incident that was opened, updated or closed (change), and the
+    open incidents per severity for the summary card. The analyst's note
+    is left out: the detail page loads it."""
+    item = incident.to_dict()
+    del item["note"]
+    return {"type": EVENT_INCIDENT, "change": change, "incident": item, "summary": dict(summary)}
 
 
 def hello_payload(

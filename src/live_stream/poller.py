@@ -12,7 +12,8 @@ import time
 from typing import Callable, Dict, Optional, Tuple
 
 from src.database import EventBatch
-from src.live_stream.serializer import event_payload
+from src.incidents.store import ChangedIncidents
+from src.live_stream.serializer import EVENT_INCIDENT, event_payload, incident_payload
 from src.live_stream.subscribers import Outgoing, SubscriberRegistry
 from src.live_stream.tail import TailReader
 
@@ -21,6 +22,10 @@ logger = logging.getLogger("netsentry.live_stream")
 # an id larger than any SQLite rowid: reading "after" it returns no rows,
 # only the table's current maximum id
 _BEYOND_ANY_ID = 2**63 - 1
+
+# changed incidents sent per poll at most; the rest follow on the next
+# ones, each incident once however often it changed in between
+INCIDENT_BATCH = 20
 
 # one poll's result: the new events and, after a flood, the per-type counts
 # of the rows beyond the batch
@@ -44,6 +49,8 @@ class SharedPoller:
       restored: every client is resynced (make_resync builds the notice).
     - sqlite3 errors (a locked database, a missing file) are logged and the
       tick is skipped; the next tick tries again.
+    - With incidents on, each tick also sends the incidents that changed
+      since the last one, found by their revision.
 
     threaded=False runs no thread at all -- tests call tick() themselves.
     """
@@ -57,7 +64,11 @@ class SharedPoller:
         make_resync: Callable[[int], Outgoing],
         clock: Callable[[], float] = time.time,
         threaded: bool = True,
+        incidents: bool = False,
     ) -> None:
+        self.incidents = incidents
+        # (highest revision sent, highest incident id then); None until primed
+        self._incident_cursor: Optional[Tuple[int, int]] = None
         self.tail = tail
         self.registry = registry
         self.interval_seconds = max(0.001, float(interval_seconds))
@@ -86,6 +97,9 @@ class SharedPoller:
         yet. Raises sqlite3.Error if the database can't be read."""
         with self.lock:
             if self.cursor is None:
+                if self.incidents:
+                    changes, _ = self.tail.incident_changes(_BEYOND_ANY_ID, 0)
+                    self._incident_cursor = (changes.max_revision, changes.max_id)
                 self.cursor = self.tail.events_after(_BEYOND_ANY_ID, 0).max_id
             return self.cursor
 
@@ -163,12 +177,45 @@ class SharedPoller:
             if result is None:
                 return
             batch, backlog = result
+            incidents = self._read_incidents()
             now = self.clock()
             with self.lock:
                 if (stop is not None and stop.is_set()) or self.cursor != cursor:
                     return
                 self.ticks += 1
                 self._fan_out(cursor, batch, backlog, now)
+                if incidents is not None:
+                    self._fan_out_incidents(*incidents)
+
+    def _read_incidents(self) -> Optional[Tuple[ChangedIncidents, Dict[str, int]]]:
+        """What changed since the last poll; None if there is nothing to
+        read or the database is busy (the next poll asks again)."""
+        if not self.incidents or self._incident_cursor is None:
+            return None
+        try:
+            return self.tail.incident_changes(self._incident_cursor[0], INCIDENT_BATCH)
+        except sqlite3.Error as exc:
+            self.errors += 1
+            self.last_error = str(exc)
+            return None
+
+    def _fan_out_incidents(self, changes: ChangedIncidents, summary: Dict[str, int]) -> None:
+        if self._incident_cursor is None:
+            return
+        revision, known_id = self._incident_cursor
+        subscribers = self.registry.snapshot()
+        for _, incident in changes.rows:
+            change = "closed" if incident.status == "closed" else "updated"
+            if change == "updated" and (incident.id or 0) > known_id:
+                change = "opened"
+            payload = incident_payload(incident, change, summary)
+            for subscriber in subscribers:
+                subscriber.put(Outgoing(EVENT_INCIDENT, payload))
+        known_id = max([known_id, *((incident.id or 0) for _, incident in changes.rows)])
+        if changes.rows:
+            revision = changes.rows[-1][0]
+        # a lower maximum means a rebuild or a restored database
+        self._incident_cursor = (min(revision, changes.max_revision), known_id)
 
     def _fan_out(self, cursor: int, batch: EventBatch, backlog: Optional[Dict[str, int]], now: float) -> None:
         subscribers = self.registry.snapshot()

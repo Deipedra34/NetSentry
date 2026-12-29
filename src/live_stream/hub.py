@@ -83,6 +83,7 @@ class LiveStream:
         threaded: bool = True,
         waiter: Waiter = default_waiter,
         tail: Optional[TailReader] = None,
+        incidents: bool = False,
     ) -> None:
         self.database = database
         self.settings = settings
@@ -102,6 +103,7 @@ class LiveStream:
             make_resync=self._resync_notice,
             clock=clock,
             threaded=threaded,
+            incidents=incidents,
         )
         self.heartbeat_seconds = float(settings.heartbeat_seconds)
         self._shutting_down = False
