@@ -106,3 +106,23 @@ def test_show(config_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
 def test_show_an_unknown_incident(config_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(config_file, "--show-incident", "0") == 1
     assert "there is no incident 0" in capsys.readouterr().err
+
+
+def test_set_status(filled: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(filled, "--set-incident-status", "1", "resolved") == 0
+    assert "Incident #1 is now resolved." in capsys.readouterr().out
+    with database(filled) as db:
+        assert store.IncidentStore(db).get(1).analyst_status == "resolved"
+        assert [entry.actor for entry in store.IncidentStore(db).audit(1)] == ["cli"]
+
+
+@pytest.mark.parametrize(
+    "number, status, message",
+    [("1", "closed", "must be one of"), ("99", "resolved", "no incident 99"), ("x", "resolved", "not an incident id"),
+     ("-1", "resolved", "not an incident id")],
+)
+def test_set_status_errors(
+    filled: Path, capsys: pytest.CaptureFixture[str], number: str, status: str, message: str
+) -> None:
+    assert run(filled, "--set-incident-status", number, status) == 1
+    assert message in capsys.readouterr().err

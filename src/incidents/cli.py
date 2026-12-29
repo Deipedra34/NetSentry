@@ -10,7 +10,8 @@ from datetime import datetime, timezone
 
 from src.config import Config
 from src.database import Database
-from src.incidents.models import SYSTEM_STATUSES, Incident
+from src.incidents import analyst
+from src.incidents.models import ANALYST_STATUSES, SYSTEM_STATUSES, Incident
 from src.incidents.scoring import SEVERITIES
 from src.incidents.stages import stage_label
 from src.incidents.store import MAX_PAGE_SIZE, IncidentFilter, IncidentStore
@@ -29,12 +30,19 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     commands = group.add_mutually_exclusive_group()
     commands.add_argument("--list-incidents", action="store_true", help="List incidents, most recent first.")
     commands.add_argument("--show-incident", type=int, metavar="ID", help="Show one incident in full.")
+    commands.add_argument(
+        "--set-incident-status", nargs=2, metavar=("ID", "STATUS"),
+        help=f"Set an incident's analyst status: {', '.join(ANALYST_STATUSES)}.",
+    )
     group.add_argument("--status", choices=SYSTEM_STATUSES, help="Only --list-incidents with this status.")
     group.add_argument("--severity", choices=SEVERITIES, help="Only --list-incidents with this severity.")
 
 
 def wants_command(args: argparse.Namespace) -> bool:
-    return bool(args.list_incidents or args.show_incident is not None or args.status or args.severity)
+    return bool(
+        args.list_incidents or args.show_incident is not None or args.set_incident_status
+        or args.status or args.severity
+    )
 
 
 def _error(message: str) -> int:
@@ -109,6 +117,19 @@ def _show(incident_id: int, database: Database) -> int:
     return 0
 
 
+def _set_status(incident_text: str, status: str, database: Database) -> int:
+    if not incident_text.isdecimal() or len(incident_text) > 18:
+        return _error(f"{incident_text!r} is not an incident id.")
+    try:
+        incident = analyst.set_status(database, int(incident_text), status, analyst.ACTOR_CLI)
+    except ValueError as exc:
+        return _error(f"{exc}.")
+    except analyst.IncidentNotFound:
+        return _error(f"there is no incident {incident_text}.")
+    print(f"Incident #{incident.id} is now {incident.analyst_status}.")
+    return 0
+
+
 def run_command(args: argparse.Namespace, config: Config, database: Database) -> int:
     """Runs the requested command, prints its result and returns the exit
     code: 0 when it worked, 1 when it didn't."""
@@ -116,4 +137,7 @@ def run_command(args: argparse.Namespace, config: Config, database: Database) ->
         return _error("--status and --severity only apply to --list-incidents.")
     if args.show_incident is not None:
         return _show(args.show_incident, database)
+    if args.set_incident_status:
+        number, status = args.set_incident_status
+        return _set_status(number, status, database)
     return _list(args, database)
