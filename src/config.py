@@ -1274,6 +1274,109 @@ def check_live_stream_config(config: Config) -> List[str]:
     return validate_live_stream(config.live_stream)
 
 
+# incidents setting -> (smallest, largest) safe value, clamped like the
+# live_stream limits above
+INCIDENTS_LIMITS: Dict[str, Tuple[int, int]] = {
+    "window_seconds": (10, 86_400),
+    "idle_close_seconds": (60, 30 * 86_400),
+    "max_open_incidents": (10, 100_000),
+    "max_events_per_incident": (10, 100_000),
+    "pivot_window_seconds": (0, 7 * 86_400),
+    "keep_days": (0, 3650),
+}
+INCIDENT_NOTIFICATION_LIMITS: Dict[str, Tuple[int, int]] = {
+    "cooldown_seconds": (0, 86_400),
+}
+INCIDENT_SEVERITIES = ("low", "medium", "high", "critical")
+
+
+def _clamp_whole_numbers(section: str, settings: Any, defaults: Any, limits: Dict[str, Tuple[int, int]]) -> List[str]:
+    """Clamps each of limits' whole-number settings in place, returning one
+    warning per value changed; a value that isn't a whole number is reset
+    to its default."""
+    warnings: List[str] = []
+    for name, (low, high) in limits.items():
+        value = getattr(settings, name)
+        if isinstance(value, bool) or not isinstance(value, int):
+            default = getattr(defaults, name)
+            warnings.append(f"{section}.{name} must be a whole number, not {value!r}; using {default}")
+            setattr(settings, name, default)
+            continue
+        clamped = min(max(value, low), high)
+        if clamped != value:
+            warnings.append(f"{section}.{name} must be from {low} to {high}, not {value}; using {clamped}")
+            setattr(settings, name, clamped)
+    return warnings
+
+
+def _check_flag(section: str, settings: Any, name: str, default: bool) -> List[str]:
+    """Resets a true/false setting that is anything else to its default."""
+    value = getattr(settings, name)
+    if isinstance(value, bool):
+        return []
+    setattr(settings, name, default)
+    return [f"{section}.{name} must be true or false, not {value!r}; using {str(default).lower()}"]
+
+
+def _check_stage_overrides(settings: IncidentsConfig) -> List[str]:
+    """Keeps the stage_overrides entries that map an event type name to a
+    known stage, dropping (and reporting) the rest."""
+    # imported here: src/incidents/stages.py has no imports of its own,
+    # this just keeps the incidents package out of config's import time
+    from src.incidents.stages import STAGES
+
+    overrides = settings.stage_overrides
+    if not isinstance(overrides, dict):
+        settings.stage_overrides = {}
+        return [f"incidents.stage_overrides must be a mapping, not {type(overrides).__name__}; ignoring it"]
+    warnings: List[str] = []
+    kept: Dict[str, str] = {}
+    for event_type, stage in overrides.items():
+        if not isinstance(event_type, str) or not event_type.strip():
+            warnings.append(f"incidents.stage_overrides: {event_type!r} is not an event type; ignoring it")
+        elif not isinstance(stage, str) or stage not in STAGES:
+            warnings.append(f"incidents.stage_overrides: {stage!r} for {event_type} is not one of "
+                            f"{list(STAGES)}; ignoring it")
+        else:
+            kept[event_type] = stage
+    settings.stage_overrides = kept
+    return warnings
+
+
+def validate_incidents(settings: IncidentsConfig) -> List[str]:
+    """Clamps unsafe incidents values in place, returning one warning per
+    value changed. Bad true/false values fall back to their defaults; an
+    unknown min_severity falls back to "high"."""
+    defaults = IncidentsConfig()
+    warnings: List[str] = []
+    for name in ("enabled", "link_by_host", "siem_summary"):
+        warnings.extend(_check_flag("incidents", settings, name, getattr(defaults, name)))
+    warnings.extend(_clamp_whole_numbers("incidents", settings, defaults, INCIDENTS_LIMITS))
+    warnings.extend(_check_stage_overrides(settings))
+    notify = settings.notifications
+    if not isinstance(notify, IncidentNotificationsConfig):
+        warnings.append("incidents.notifications must be a mapping; using the defaults")
+        settings.notifications = notify = IncidentNotificationsConfig()
+    notify_defaults = IncidentNotificationsConfig()
+    for name in ("enabled", "notify_on_escalation"):
+        warnings.extend(_check_flag("incidents.notifications", notify, name, getattr(notify_defaults, name)))
+    warnings.extend(_clamp_whole_numbers("incidents.notifications", notify, notify_defaults,
+                                         INCIDENT_NOTIFICATION_LIMITS))
+    level = notify.min_severity.lower() if isinstance(notify.min_severity, str) else None
+    if level not in INCIDENT_SEVERITIES:
+        warnings.append(f"incidents.notifications.min_severity must be one of {list(INCIDENT_SEVERITIES)}, "
+                        f"not {notify.min_severity!r}; using {notify_defaults.min_severity}")
+        level = notify_defaults.min_severity
+    notify.min_severity = level
+    return warnings
+
+
+def check_incidents_config(config: Config) -> List[str]:
+    """validate_incidents() for config.incidents; main.py logs the
+    warnings at startup."""
+    return validate_incidents(config.incidents)
+
+
 def load_config(path: str | Path | None) -> Config:
     """Loads config from the yaml file at `path`, defaults for anything
     that's missing. If path is None or just doesn't exist we don't error out,
