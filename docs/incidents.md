@@ -280,3 +280,29 @@ Only one process correlates per database at a time; a second one logs
 that and runs without, taking over when the first one stops. A dashboard
 started with `--web-only` only shows incidents and lets admins change
 status and notes.
+
+## Limits
+
+- **An actor is an address.** An attacker who changes addresses is seen
+  as several actors, and several people behind one NAT address as one.
+  Events from the same host over IPv4 and IPv6 are two actors.
+- **It only knows what the detectors report.** Quiet steps between two
+  detections are missing from the timeline, and a false alarm becomes an
+  incident like any other.
+- **Two floods at one target** at the same time are one incident.
+- **A port scan never links a victim**, because the event doesn't store
+  which hosts were scanned; only brute force and floods do.
+- **Floods stored before 3.8.0** don't name their target, so a rebuild
+  groups them by source.
+- **Past `max_open_incidents`**, new actors share an overflow incident per
+  stage. That keeps a flood of fake sources from filling memory and the
+  database, but those events are no longer told apart by actor.
+- **Threat intel points come from the cache.** A source that was never
+  looked up, because threat intel is off, its event type is below the
+  lookup severity or a daily limit was reached, gets none. After a
+  rebuild they can differ, because the cache has changed since.
+- **Plugin events** count with their type's level, even when the plugin
+  gave a single event another severity.
+- **The desktop app** correlates and shows incidents, but sends no
+  incident notifications or SIEM summaries.
+- One NetSentry correlates its own database. It doesn't combine sensors.
