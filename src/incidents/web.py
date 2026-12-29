@@ -15,8 +15,8 @@ from src.auth import CSRF_HEADER, admin_required, login_required
 from src.block_management import ACTOR_LOCAL
 from src.database import Database
 from src.incidents.actors import host_of
-from src.incidents.analyst import IncidentNotFound, set_status
-from src.incidents.models import ANALYST_STATUSES, SYSTEM_STATUSES, Incident
+from src.incidents.analyst import IncidentNotFound, set_note, set_status
+from src.incidents.models import ANALYST_STATUSES, MAX_NOTE_LENGTH, SYSTEM_STATUSES, Incident
 from src.incidents.scoring import SEVERITIES
 from src.incidents.stages import STAGES
 from src.incidents.store import SORTS, IncidentFilter, IncidentStore
@@ -209,3 +209,13 @@ def init_incidents(app: Flask, database: Database, auth_enabled: bool = False, b
     def api_incident_status(incident_id: int) -> Any:
         """Sets the analyst status: JSON {"status"}."""
         return jsonify(set_status(database, incident_id, str(_body().get("status") or ""), _actor()).to_dict())
+
+    @app.route("/api/incidents/<int:incident_id>/note", methods=["POST"])
+    @write_endpoint
+    def api_incident_note(incident_id: int) -> Any:
+        """Replaces the note: JSON {"note"}, plain text; empty clears it.
+        Too long a note is refused rather than cut."""
+        note = _body().get("note")
+        if isinstance(note, str) and len(note) > MAX_NOTE_LENGTH:
+            raise ValueError(f"note must be at most {MAX_NOTE_LENGTH} characters")
+        return jsonify(set_note(database, incident_id, note, _actor()).to_dict())

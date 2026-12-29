@@ -101,3 +101,29 @@ def test_bad_requests(database: Database) -> None:
 def test_incidents_cannot_be_deleted(database: Database) -> None:
     app = create_app(database, bind_host="127.0.0.1")
     assert app.test_client().delete("/api/incidents/1", headers=_token(app)).status_code == 405
+
+
+NOTE = "/api/incidents/1/note"
+
+
+def test_a_note_is_stored_as_plain_text(database: Database) -> None:
+    app = create_app(database, bind_host="127.0.0.1")
+    client = app.test_client()
+    text = "<img src=x onerror=alert(1)>\nsecond\x00 line"
+    response = client.post(NOTE, json={"note": text}, headers=_token(app))
+    assert response.json["note"] == "<img src=x onerror=alert(1)>\nsecond line"
+    assert "onerror" not in str([entry.to_dict() for entry in IncidentStore(database).audit(1)])
+    assert client.post(NOTE, json={"note": ""}, headers=_token(app)).json["note"] == ""
+
+
+@pytest.mark.parametrize("body", [{"note": "x" * 1001}, {"note": 5}, {}, "text"])
+def test_bad_notes_are_refused(database: Database, body: Any) -> None:
+    app = create_app(database, bind_host="127.0.0.1")
+    assert app.test_client().post(NOTE, json=body, headers=_token(app)).status_code == 400
+    assert IncidentStore(database).audit(1) == []
+
+
+def test_a_viewer_may_not_write_a_note(database: Database, tmp_path: Path) -> None:
+    client = _signed_in(database, tmp_path, "viewer")
+    response = client.post(NOTE, json={"note": "x"}, headers={CSRF_HEADER: csrf_from_session(client)})
+    assert response.status_code == 403
