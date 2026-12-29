@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 from unittest.mock import patch
@@ -9,8 +10,9 @@ from unittest.mock import patch
 import pytest
 
 import main
-from src.database import Database
+from src.database import Database, Event
 from src.incidents import store
+from src.incidents.lease import CorrelatorLease
 from src.incidents.scoring import Score
 from tests.incident_helpers import at, incident, log
 
@@ -126,3 +128,25 @@ def test_set_status_errors(
 ) -> None:
     assert run(filled, "--set-incident-status", number, status) == 1
     assert message in capsys.readouterr().err
+
+
+def test_rebuild(config_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with database(config_file) as db:
+        db.log_event(Event(event_type="PORT_SCAN", source_ip="203.0.113.5", details="x"))
+        db.log_event(Event(event_type="PORT_SCAN", source_ip="203.0.113.5", details="x"))
+    assert run(config_file, "--rebuild-incidents") == 0
+    assert "Rebuilt 1 incident(s) from 2 event(s)" in capsys.readouterr().out
+
+
+def test_rebuild_is_refused_while_netsentry_runs(config_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with database(config_file) as db:
+        CorrelatorLease(db).acquire(datetime.now(timezone.utc))
+        assert run(config_file, "--rebuild-incidents") == 1
+    assert "stop it first" in capsys.readouterr().err
+
+
+def test_rebuild_loads_the_plugins_it_needs(config_file: Path) -> None:
+    config_file.write_text(config_file.read_text() + "plugins:\n  enabled: true\n", encoding="utf-8")
+    with patch("src.plugins.host.build_plugin_host") as build:
+        assert run(config_file, "--rebuild-incidents") == 0
+    build.return_value.teardown.assert_called_once()

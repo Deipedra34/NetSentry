@@ -12,6 +12,7 @@ from src.config import Config
 from src.database import Database
 from src.incidents import analyst
 from src.incidents.models import ANALYST_STATUSES, SYSTEM_STATUSES, Incident
+from src.incidents.rebuild import RebuildRefused, rebuild_incidents
 from src.incidents.scoring import SEVERITIES
 from src.incidents.stages import stage_label
 from src.incidents.store import MAX_PAGE_SIZE, IncidentFilter, IncidentStore
@@ -34,13 +35,18 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--set-incident-status", nargs=2, metavar=("ID", "STATUS"),
         help=f"Set an incident's analyst status: {', '.join(ANALYST_STATUSES)}.",
     )
+    commands.add_argument(
+        "--rebuild-incidents", action="store_true",
+        help="Recompute every incident from the stored events, keeping analyst statuses and notes. "
+        "Stop NetSentry first.",
+    )
     group.add_argument("--status", choices=SYSTEM_STATUSES, help="Only --list-incidents with this status.")
     group.add_argument("--severity", choices=SEVERITIES, help="Only --list-incidents with this severity.")
 
 
 def wants_command(args: argparse.Namespace) -> bool:
     return bool(
-        args.list_incidents or args.show_incident is not None or args.set_incident_status
+        args.list_incidents or args.show_incident is not None or args.set_incident_status or args.rebuild_incidents
         or args.status or args.severity
     )
 
@@ -130,6 +136,26 @@ def _set_status(incident_text: str, status: str, database: Database) -> int:
     return 0
 
 
+def _rebuild(config: Config, database: Database) -> int:
+    plugin_host = None
+    if config.plugins.enabled:
+        # plugin events get their stage and level from the loaded plugin,
+        # as they did live
+        from src.plugins.host import build_plugin_host
+
+        plugin_host = build_plugin_host(config)
+    try:
+        result = rebuild_incidents(database, config, datetime.now(timezone.utc))
+    except RebuildRefused as exc:
+        return _error(f"{exc}.")
+    finally:
+        if plugin_host is not None:
+            plugin_host.teardown()
+    print(f"Rebuilt {result.incidents} incident(s) from {result.events} event(s); "
+          f"analyst status and notes kept on {result.kept}.")
+    return 0
+
+
 def run_command(args: argparse.Namespace, config: Config, database: Database) -> int:
     """Runs the requested command, prints its result and returns the exit
     code: 0 when it worked, 1 when it didn't."""
@@ -140,4 +166,6 @@ def run_command(args: argparse.Namespace, config: Config, database: Database) ->
     if args.set_incident_status:
         number, status = args.set_incident_status
         return _set_status(number, status, database)
+    if args.rebuild_incidents:
+        return _rebuild(config, database)
     return _list(args, database)
