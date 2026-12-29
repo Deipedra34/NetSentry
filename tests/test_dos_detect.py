@@ -28,6 +28,7 @@ def test_alert_on_syn_flood() -> None:
     assert event.event_type == "SYN_FLOOD"
     assert event.source_ip == "10.0.0.1"
     assert "SYN" in event.details
+    assert event.details.endswith("(target 10.0.0.2)")
 
 
 def test_only_syn_flags_counted_not_established_connections() -> None:

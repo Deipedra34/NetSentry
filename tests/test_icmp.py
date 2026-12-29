@@ -47,6 +47,7 @@ def test_alert_on_icmp_flood() -> None:
     assert event.event_type == "ICMP_FLOOD"
     assert event.source_ip == "10.0.0.1"
     assert "ICMP flood: 100 echo requests in 10s" in event.details
+    assert event.details.endswith(")") and "(target " in event.details
 
 
 def test_echo_replies_and_other_icmp_types_are_not_counted() -> None:
@@ -249,3 +250,11 @@ def test_icmpv6_cooldown_is_per_event_type() -> None:
     for i in range(30):
         events += detector.process_packet(ping6(100.0 + i * 0.1, dst=f"2a00:1450::{i + 1:x}"))
     assert sorted(e.event_type for e in events) == ["ICMP_FLOOD", "PING_SWEEP"]
+
+
+def test_flood_details_name_the_target() -> None:
+    from src.detectors import target_note
+
+    assert target_note("192.0.2.1") == " (target 192.0.2.1)"
+    assert target_note(None) == ""
+    assert target_note("") == ""

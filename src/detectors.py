@@ -307,6 +307,13 @@ class ArpSpoofDetector(Detector):
         ]
 
 
+def target_note(address: Optional[str]) -> str:
+    """" (target <address>)" for flood details: the victim of the packet
+    that set the alert off, so incident correlation (src/incidents/) can
+    group a flood by its target, from the stored event alone."""
+    return f" (target {address})" if address else ""
+
+
 class DosDetector(Detector):
     """Keeps a sliding-window count of SYN packets per source ip.
 
@@ -370,7 +377,7 @@ class DosDetector(Detector):
         rate = len(times) / self.time_window
         details = (
             f"{len(times)} SYN packets within {self.time_window:.0f}s "
-            f"(~{rate:.1f} SYN/s, threshold: {self.syn_threshold}){prefix_note}"
+            f"(~{rate:.1f} SYN/s, threshold: {self.syn_threshold}){prefix_note}{target_note(packet.dst_ip)}"
         )
         return [
             Event(
@@ -1217,7 +1224,7 @@ class ICMPDetector(Detector):
                 packet,
                 self.FLOOD_EVENT,
                 f"ICMP flood: {len(times)} echo requests in {self.flood_window_seconds:.0f}s "
-                f"(~{rate:.1f}/s, threshold: {self.flood_max_packets})",
+                f"(~{rate:.1f}/s, threshold: {self.flood_max_packets}){target_note(packet.dst_ip)}",
                 source,
             )
 
