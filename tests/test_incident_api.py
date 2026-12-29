@@ -104,3 +104,7 @@ def test_reading_needs_a_login_but_not_the_admin_role(tmp_path: Path) -> None:
     assert client.get("/api/incidents").status_code == 401
     login(client, "viewer1")
     assert client.get("/api/incidents").status_code == 200
+
+
+def test_the_summary(client: FlaskClient) -> None:
+    assert client.get("/api/incidents/summary").json == {"open": 2, "low": 0, "medium": 0, "high": 1, "critical": 1}

@@ -216,6 +216,12 @@ def init_incidents(app: Flask, database: Database, auth_enabled: bool = False, b
         payload["summary"] = incidents.summary()
         return jsonify(payload)
 
+    @app.route("/api/incidents/summary")
+    @login_required
+    def api_incident_summary() -> Any:
+        """Open incidents in all and per severity, for the dashboard's cards."""
+        return jsonify(incidents.summary())
+
     @app.route("/api/incidents/<int:incident_id>")
     @login_required
     def api_incident(incident_id: int) -> Any:
