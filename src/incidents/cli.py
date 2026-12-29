@@ -12,9 +12,13 @@ from src.config import Config
 from src.database import Database
 from src.incidents.models import SYSTEM_STATUSES, Incident
 from src.incidents.scoring import SEVERITIES
+from src.incidents.stages import stage_label
 from src.incidents.store import MAX_PAGE_SIZE, IncidentFilter, IncidentStore
+from src.siem.sanitize import clean_text
 
 DEFAULT_LIMIT = 50
+# linked events --show-incident prints
+SHOWN_EVENTS = 20
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
@@ -24,12 +28,13 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     )
     commands = group.add_mutually_exclusive_group()
     commands.add_argument("--list-incidents", action="store_true", help="List incidents, most recent first.")
+    commands.add_argument("--show-incident", type=int, metavar="ID", help="Show one incident in full.")
     group.add_argument("--status", choices=SYSTEM_STATUSES, help="Only --list-incidents with this status.")
     group.add_argument("--severity", choices=SEVERITIES, help="Only --list-incidents with this severity.")
 
 
 def wants_command(args: argparse.Namespace) -> bool:
-    return bool(args.list_incidents or args.status or args.severity)
+    return bool(args.list_incidents or args.show_incident is not None or args.status or args.severity)
 
 
 def _error(message: str) -> int:
@@ -64,9 +69,51 @@ def _list(args: argparse.Namespace, database: Database) -> int:
     return 0
 
 
+def _show(incident_id: int, database: Database) -> int:
+    incidents = IncidentStore(database)
+    incident = incidents.get(incident_id)
+    if incident is None:
+        return _error(f"there is no incident {incident_id}.")
+    score = incident.score
+    print(f"Incident #{incident.id}: {incident.title}")
+    print(f"  Severity:  {incident.severity} (score {score.total}/100)")
+    print(f"             base {score.base}, stages {score.stages}, volume {score.volume}, "
+          f"threat intel {score.intel}, progression {score.progression}")
+    print(f"  Status:    {incident.status}, analyst: {incident.analyst_status}")
+    print(f"  Seen:      {_time(incident.first_seen)} to {_time(incident.last_seen)}")
+    if incident.closed_at is not None:
+        print(f"  Closed:    {_time(incident.closed_at)}")
+    if incident.pivot_from is not None:
+        print(f"  Follows:   incident #{incident.pivot_from}")
+    followed_by = incidents.pivots(incident_id)
+    if followed_by:
+        print(f"  Led to:    {', '.join(f'incident #{other}' for other in followed_by)}")
+    print("  Stages:")
+    for row in incidents.timeline(incident_id):
+        first = _time(datetime.fromisoformat(row["first"]))
+        print(f"    {first}  {stage_label(row['stage'])}, {row['events']} event(s)")
+    events, total = incidents.events(incident_id, limit=SHOWN_EVENTS)
+    print(f"  Events:    {incident.event_count} counted, {total} linked")
+    for event in events:
+        when = _time(datetime.fromisoformat(event["timestamp"]))
+        print(f"    #{event['id']} {when}  {event['event_type']} {clean_text(event['source_ip'], 64)}  "
+              f"{clean_text(event['details'], 200)}")
+    if total > len(events):
+        print(f"    ... {total - len(events)} more")
+    if incident.note:
+        print("  Note:")
+        for line in incident.note.splitlines():
+            print(f"    {line}")
+    for entry in incidents.audit(incident_id):
+        print(f"  Audit:     {_time(entry.timestamp)}  {entry.actor}  {entry.action}  {entry.details}")
+    return 0
+
+
 def run_command(args: argparse.Namespace, config: Config, database: Database) -> int:
     """Runs the requested command, prints its result and returns the exit
     code: 0 when it worked, 1 when it didn't."""
     if (args.status or args.severity) and not args.list_incidents:
         return _error("--status and --severity only apply to --list-incidents.")
+    if args.show_incident is not None:
+        return _show(args.show_incident, database)
     return _list(args, database)

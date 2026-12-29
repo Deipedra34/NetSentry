@@ -12,7 +12,7 @@ import main
 from src.database import Database
 from src.incidents import store
 from src.incidents.scoring import Score
-from tests.incident_helpers import at, incident
+from tests.incident_helpers import at, incident, log
 
 
 @pytest.fixture()
@@ -78,3 +78,31 @@ def test_an_unknown_status_is_a_usage_error(config_file: Path) -> None:
     with pytest.raises(SystemExit) as exit_info:
         run(config_file, "--list-incidents", "--status", "deleted")
     assert exit_info.value.code == 2
+
+
+def test_show(config_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with database(config_file) as db:
+        events = [log(db, "PORT_SCAN", "203.0.113.5", i, "20 ports\x1b[2J" if i == 0 else "x") for i in range(25)]
+        with db.transaction() as conn:
+            item = store.insert_incident(conn, incident(
+                actor_key="ip:203.0.113.5", score=Score(base=55, volume=8), event_count=25, note="line 1\nline 2",
+                status="closed", closed_at=at(500),
+            ))
+            for event in events:
+                store.attach_event(conn, item.id, event.id, "reconnaissance")
+            store.insert_incident(conn, incident(actor_key="ip:10.0.0.5", pivot_from=item.id))
+            store.add_audit(conn, store.IncidentAuditEntry(at(9), "alice", "set_note", "1", "13 characters", "ok"))
+    assert run(config_file, "--show-incident", "1") == 0
+    out = capsys.readouterr().out
+    for text in ("Reconnaissance by host 203.0.113.5", "score 63/100", "base 55", "Closed:", "Led to:    incident #2",
+                 "25 linked", "... 5 more", "    line 2", "alice  set_note"):
+        assert text in out
+    # terminal control sequences from event text never reach the terminal
+    assert "\x1b" not in out
+    assert run(config_file, "--show-incident", "2") == 0
+    assert "Follows:   incident #1" in capsys.readouterr().out
+
+
+def test_show_an_unknown_incident(config_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(config_file, "--show-incident", "0") == 1
+    assert "there is no incident 0" in capsys.readouterr().err
