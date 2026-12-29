@@ -117,7 +117,12 @@ The class attribute `info` describes the plugin:
 
 Each event type needs a `label` (up to 64 characters, shown on the
 dashboard and in reports) and a `default_severity` (`low`, `medium`,
-`high` or `critical`). The `description` is optional.
+`high` or `critical`). The `description` is optional. So is `stage`,
+the type's step in an incident (see [incidents.md](incidents.md)): one
+of `reconnaissance`, `credential_access`, `command_and_control`,
+`exfiltration`, `network_manipulation`, `impact`, `anomaly` or `other`.
+Without it the type's events count as `other`; any other value fails the
+plugin's load.
 
 ### `BasePlugin`
 
