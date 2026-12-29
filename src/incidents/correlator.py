@@ -1,0 +1,186 @@
+"""The correlator: turns committed events into incidents
+(docs/incidents-design.md "Correlation").
+
+It reads only what the events table stores and only event timestamps, so
+replaying the table (--rebuild-incidents) takes the same decisions as the
+live path. One event is one transaction; the copy of the open incidents
+kept in memory is reloaded from the database if one ever fails.
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import threading
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional
+
+from src.addresses import DEFAULT_AGGREGATE_PREFIX_LENGTH, canonical_or_raw
+from src.config import IncidentsConfig
+from src.database import Database, Event
+from src.incidents import store
+from src.incidents.actors import actor_key
+from src.incidents.models import Incident
+from src.incidents.scoring import intel_flagged, never_lower, score, severity_rank
+from src.incidents.stages import StageTable
+from src.notifications import event_level
+
+logger = logging.getLogger("netsentry.incidents")
+
+OPENED = "opened"
+UPDATED = "updated"
+CLOSED = "closed"
+
+
+@dataclass(frozen=True)
+class IncidentChange:
+    """What one event (or an idle check) did to an incident. escalated is
+    true when an existing incident's severity went up."""
+
+    kind: str
+    incident: Incident
+    escalated: bool = False
+
+
+def _utc(when: datetime) -> datetime:
+    """Event times compare and sort as UTC; a naive one is taken as UTC."""
+    return when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
+
+
+class Correlator:
+    """Correlates events into one database. Only one may run per database
+    at a time (src/incidents/lease.py)."""
+
+    def __init__(
+        self,
+        database: Database,
+        settings: IncidentsConfig,
+        prefix_length: int = DEFAULT_AGGREGATE_PREFIX_LENGTH,
+    ) -> None:
+        self.database = database
+        self.settings = settings
+        self.prefix_length = prefix_length
+        self.stages = StageTable(settings.stage_overrides)
+        self._window = timedelta(seconds=settings.window_seconds)
+        self._idle = timedelta(seconds=settings.idle_close_seconds)
+        self._lock = threading.Lock()
+        # the open incidents by actor key; at most one per actor
+        self._open: Dict[str, Incident] = {}
+        with self.database.transaction() as conn:
+            self._load(conn)
+
+    @property
+    def open_count(self) -> int:
+        """How many open incidents are held in memory."""
+        return len(self._open)
+
+    def _load(self, conn: sqlite3.Connection) -> None:
+        self._open = {incident.actor_key: incident for incident in store.open_incidents(conn)}
+
+    def process(self, event: Event) -> List[IncidentChange]:
+        """Adds one committed event (it must have its id) to the incident it
+        belongs to, and returns what changed."""
+        with self._lock:
+            try:
+                with self.database.transaction() as conn:
+                    return self.process_in(conn, event)
+            except BaseException:
+                with self.database.transaction() as conn:
+                    self._load(conn)
+                raise
+
+    def process_in(self, conn: sqlite3.Connection, event: Event) -> List[IncidentChange]:
+        """process() inside the caller's transaction (used by a rebuild)."""
+        if event.id is None:
+            raise ValueError("only a stored event can be correlated")
+        when = _utc(event.timestamp)
+        stage = self.stages.stage(event.event_type)
+        key = actor_key(event.event_type, event.source_ip, event.details, self.prefix_length)
+        changes: List[IncidentChange] = []
+        incident = self._joinable(conn, key, when)
+        if incident is None:
+            incident = self._new(conn, key, event.id, when, changes)
+        changes.append(self._add(conn, incident, event, stage, when))
+        return changes
+
+    def _fits(self, incident: Incident, when: datetime) -> bool:
+        """Within window_seconds of the incident on either side: events can
+        arrive a little out of order."""
+        return incident.first_seen - self._window <= when <= incident.last_seen + self._window
+
+    def _joinable(self, conn: sqlite3.Connection, key: str, when: datetime) -> Optional[Incident]:
+        """The actor's incident this event belongs to: the open one, or the
+        latest closed one, which is then reopened."""
+        current = self._open.get(key)
+        if current is not None:
+            return replace(current, stages=list(current.stages)) if self._fits(current, when) else None
+        latest = store.latest_for_actor(conn, key)
+        return latest if latest is not None and self._fits(latest, when) else None
+
+    def _new(
+        self, conn: sqlite3.Connection, key: str, event_id: int, when: datetime, changes: List[IncidentChange]
+    ) -> Incident:
+        """A new incident for key. An actor has one open incident: an older
+        one still open is closed first."""
+        previous = self._open.get(key)
+        if previous is not None and previous.last_seen < when:
+            changes.append(self._close(conn, previous, when))
+        return Incident(actor_key=key, first_event_id=event_id, first_seen=when, last_seen=when)
+
+    def _close(self, conn: sqlite3.Connection, incident: Incident, now: datetime) -> IncidentChange:
+        """Closes an open incident. closed_at is when it had been idle long
+        enough, however late that is noticed, and never after now."""
+        closed = replace(incident, status="closed", closed_at=min(now, incident.last_seen + self._idle))
+        store.update_incident(conn, closed)
+        held = self._open.get(incident.actor_key)
+        if held is not None and held.id == incident.id:
+            del self._open[incident.actor_key]
+        return IncidentChange(CLOSED, closed)
+
+    def _intel(self, conn: sqlite3.Connection, source_ip: str) -> bool:
+        """Whether the threat intel cache flags the source. The cache table
+        only: correlating never causes a lookup."""
+        row = conn.execute(
+            "SELECT abuseipdb_score, virustotal_malicious_count FROM threat_intel_cache WHERE source_ip = ?",
+            (canonical_or_raw(source_ip),),
+        ).fetchone()
+        return row is not None and intel_flagged(row[0], row[1])
+
+    def _add(
+        self, conn: sqlite3.Connection, incident: Incident, event: Event, stage: str, when: datetime
+    ) -> IncidentChange:
+        """Counts the event into incident, rescores it and writes both."""
+        assert event.id is not None  # nosec B101 - checked by process_in()
+        before = severity_rank(incident.severity)
+        # the type's own level: a plugin event's individual severity isn't
+        # stored, so a rebuild couldn't see it
+        level = event_level(event.event_type)
+        if incident.event_count == 0 or severity_rank(level) > severity_rank(incident.max_event_severity):
+            incident.max_event_severity = level
+        if stage not in incident.stages:
+            incident.stages.append(stage)
+        incident.event_count += 1
+        incident.first_seen = min(incident.first_seen, when)
+        incident.last_seen = max(incident.last_seen, when)
+        incident.status, incident.closed_at = "open", None
+        intel = incident.score.intel > 0 or self._intel(conn, event.source_ip)
+        incident.score = never_lower(incident.score, score(
+            incident.max_event_severity, len(incident.stages), incident.event_count, intel, incident.progressed
+        ))
+        opened = incident.id is None
+        if opened:
+            store.insert_incident(conn, incident)
+        else:
+            store.update_incident(conn, incident)
+        assert incident.id is not None  # nosec B101 - set by insert_incident()
+        if incident.event_count <= self.settings.max_events_per_incident:
+            store.attach_event(conn, incident.id, event.id, stage)
+        current = self._open.get(incident.actor_key)
+        if current is not None and current.id != incident.id:
+            # a very late event, older than the actor's open incident: its
+            # own incident is already over
+            return self._close(conn, incident, incident.last_seen + self._idle)
+        self._open[incident.actor_key] = incident
+        escalated = not opened and severity_rank(incident.severity) > before
+        return IncidentChange(OPENED if opened else UPDATED, incident, escalated)
