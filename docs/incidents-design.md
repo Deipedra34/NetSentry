@@ -1,0 +1,205 @@
+# Incident correlation design
+
+This document describes how NetSentry groups related events into
+incidents (`src/incidents/`): the data model, the rules, the limits, and
+what the feature deliberately does not do. How to use it is in
+[incidents.md](incidents.md).
+
+## Goals
+
+- **One story per attacker.** A port scan, then a brute force run, then
+  beaconing from the same address are three events but one incident.
+- **Deterministic.** The same events in the same order always give the
+  same incidents, the same scores and the same links. Every time the
+  correlator uses comes from event timestamps, never the wall clock;
+  idle close and retention take an injectable clock.
+- **Bounded.** Memory and database growth have hard limits, also under a
+  flood of spoofed source addresses.
+- **Rebuildable.** Incidents are derived data. `--rebuild-incidents`
+  recomputes them from the events table with the same code the live
+  path uses, keeping the analyst's status and notes.
+- **Off the capture path's back.** The correlator runs after an event
+  is committed, isolated like every other consumer: an exception is
+  logged and never affects capture.
+
+## Non-goals
+
+- Not a SIEM, not a case management tool, not ATT&CK. The stage model
+  below is a simplified one made for this tool; it is not the official
+  MITRE ATT&CK matrix and claims no coverage of it.
+- No machine learning and no cross-sensor correlation: one NetSentry
+  instance correlates its own database.
+- No automatic response. Incidents never block anything; auto-block
+  keeps working on single events as before.
+
+## Stages
+
+Every event type has one stage:
+
+| Stage | Built-in event types |
+| --- | --- |
+| reconnaissance | PORT_SCAN, PING_SWEEP |
+| credential_access | BRUTE_FORCE |
+| command_and_control | BEACONING, DNS_TUNNEL, TLS_ANOMALY |
+| exfiltration | DATA_EXFILTRATION |
+| network_manipulation | ARP_SPOOF, NDP_SPOOF, ROGUE_DHCP_SERVER, DHCP_STARVATION, ROGUE_RA, RA_FLOOD, ROGUE_DHCPV6_SERVER |
+| impact | SYN_FLOOD, ICMP_FLOOD |
+| anomaly | TRAFFIC_ANOMALY, ML_ANOMALY, ICMP_OVERSIZED |
+| other | plugin types without a declared stage, unknown types |
+
+The table lives in `src/incidents/stages.py`. A test fails if any type
+in the authoritative list (`EVENT_TYPES` in `src/web.py`) has no stage,
+so a new detector can't be added without deciding its stage. A plugin
+may declare `stage` for each of its event types; an invalid value fails
+the plugin's load like any other bad declaration, and a missing one
+means `other`. `incidents.stage_overrides` in config.yaml remaps any
+type; unknown stage names in it are reported and ignored.
+
+Stages are ordered as listed (reconnaissance first). The order is used
+only for progression, below.
+
+## Actor keys
+
+An incident belongs to one actor, identified by a key:
+
+- IPv4 source: the address itself (`ip:192.0.2.7`).
+- IPv6 source: the aggregation prefix the detectors already use
+  (`ipv6.aggregate_prefix_length`, `net:2001:db8:1::/64`), because one
+  host easily uses many addresses inside its prefix.
+- Link-layer events (DHCP starvation, NDP spoofing, rogue DHCP, rogue
+  RA, RA flood, rogue DHCPv6): the MAC address named in the event when
+  there is one (`mac:aa:bb:cc:dd:ee:ff`), because the IP is often
+  spoofed or absent for these.
+- SYN and ICMP floods: the victim (`victim:198.51.100.1`), because their
+  sources are commonly spoofed and one flood would otherwise open
+  thousands of incidents. Without a victim the source's aggregation
+  prefix is used.
+
+Keys are built from parsed addresses only. Text that isn't a valid
+address never becomes part of a key.
+
+## Correlation
+
+For each committed event, in event-id order:
+
+1. Look up the stage and the actor key.
+2. Find the actor's open incident. If its `last_seen` is within
+   `window_seconds` of the event's timestamp (either side: events can
+   arrive out of order, e.g. a late plugin on_tick), attach the event.
+3. Otherwise, if the actor's newest incident closed less than
+   `window_seconds` before the event, reopen it.
+4. Otherwise open a new incident.
+
+`first_seen` and `last_seen` are the minimum and maximum event
+timestamps, so out-of-order events never move them backwards. An
+incident holds at most `max_events_per_incident` links; past that its
+count and stages still update but no more link rows are written.
+
+## Pivots
+
+With `link_by_host` on, when an actor B's first event of a stage comes
+after it was the destination (victim) of an open incident A, and B's
+stage is later than every stage A reached, within
+`pivot_window_seconds`, B is linked to A as a pivot and A is marked
+progressed. The incidents stay separate: a pivot is a link, never a
+merge. No pivot is made through a whitelisted address (shared
+infrastructure such as a DNS server or gateway) or when the destination
+of the earlier event is unknown.
+
+## Bounds
+
+- At most `max_open_incidents` open incidents. When full, new actors go
+  to one overflow incident per stage and window (`overflow:<stage>`),
+  and a warning is logged at most once a minute. A spoofed flood
+  therefore costs a handful of rows, not millions.
+- In memory, the correlator keeps only the open incidents' index
+  (actor key → incident id, last seen) and the victims of recent events
+  for pivots, both capped at `max_open_incidents`.
+
+## Scoring
+
+| Component | Points |
+| --- | --- |
+| base: highest event severity | low 10, medium 30, high 55, critical 75 |
+| stages: each distinct stage beyond the first | +8, at most +24 |
+| volume | min(10, 2 × floor(log2(events))) |
+| threat intel (cache table only, no lookups) | +10 if the AbuseIPDB confidence is at least 50 or VirusTotal counts at least 3 malicious engines |
+| progression | +10 |
+
+The total is capped at 100. Severity: below 25 low, below 50 medium,
+below 75 high, else critical. Every component is stored and shown. While
+an incident is open, its score never goes down; only a rebuild
+recomputes it from scratch.
+
+## Lifecycle and statuses
+
+Two independent statuses:
+
+- system status, `open` or `closed`: set by the correlator. An incident
+  idle for `idle_close_seconds` is closed; it may reopen within
+  `window_seconds` of closing.
+- analyst status, `new`, `acknowledged`, `resolved` or `false_positive`:
+  set only by an admin (dashboard, CLI) and audited in `incident_audit`.
+
+Closed incidents older than `keep_days` are deleted with their links
+and audit rows; 0 keeps everything. Events are never deleted by this.
+
+## Storage
+
+Three tables, added with `CREATE TABLE IF NOT EXISTS`, so an existing
+database only gains them; the events table is not changed:
+
+- `incidents`: one row per incident, with actor key, stages, counts,
+  times, score components, both statuses, note and fingerprint.
+- `incident_events`: (incident id, event id, stage).
+- `incident_audit`: append-only, the same shape as `block_audit`.
+
+Indexes cover actor key, status, severity and last seen.
+
+## One writer
+
+Two correlators on one database would duplicate incidents, so a lease
+row (`incident_lease`) is taken with an expiry and renewed while
+running. A second instance finds the lease held and runs without a
+correlator. `--web-only` never correlates; it only reads.
+
+## Rebuild
+
+`--rebuild-incidents` deletes and recomputes all incidents in one
+transaction, feeding every stored event through the same correlator
+code. Analyst status and notes are carried over by fingerprint (actor
+key plus first event id). Tests check that the live path and a rebuild
+give the same incidents.
+
+## Text and escaping
+
+Incident titles come from fixed templates with the escaped actor key
+and stage names. Event details are never copied into incident text.
+Analyst notes are plain text, at most 1000 characters, control
+characters stripped; the dashboard renders everything with
+`textContent`, and the PDF report escapes it.
+
+## Interfaces
+
+- API (read, any signed-in user): `/api/incidents`,
+  `/api/incidents/<id>`, `/api/incidents/<id>/events`.
+- API (admin, CSRF, audited): status and note changes. Refused when
+  auth is off on a network-reachable dashboard, the block management
+  rule. Incidents are never deleted through the API.
+- Live stream: `incident` messages for opened, updated and closed.
+- Notifications (off by default): through the existing dispatcher, at
+  `min_severity` and above, again on escalation, with a cooldown.
+- SIEM (off by default): an `incident` summary event; never the note.
+- PDF report: an "Incidents" section.
+- CLI: `--list-incidents`, `--show-incident`, `--rebuild-incidents`,
+  `--set-incident-status`.
+
+## Limits
+
+- Correlation is per actor key. An attacker who changes addresses, or
+  hides behind NAT with others, is seen as several actors or as one.
+- Floods are keyed by victim, so two unrelated floods at one victim are
+  one incident.
+- The stage model is coarse and ordered; real intrusions don't follow it
+  strictly.
+- Scores are heuristics for sorting, not probabilities.
