@@ -15,7 +15,7 @@ import sqlite3
 import threading
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from src.addresses import DEFAULT_AGGREGATE_PREFIX_LENGTH, canonical, canonical_or_raw, in_networks, parse_networks
 from src.config import IncidentsConfig
@@ -72,8 +72,10 @@ class Correlator:
         # the open incidents by actor key; at most one per actor
         self._open: Dict[str, Incident] = {}
         # (a last_seen it once had, actor key) per open incident, earliest
-        # first, so an idle check looks only at the ones that may be due
+        # first, so an idle check looks only at the ones that may be due;
+        # an actor is in it once, however many incidents it has had
         self._idle_queue: List[Tuple[datetime, str]] = []
+        self._queued: Set[str] = set()
         self._pivot_window = timedelta(seconds=settings.pivot_window_seconds)
         # shared infrastructure (a DNS server, the gateway): everyone talks
         # to it, so it never links two incidents
@@ -95,6 +97,7 @@ class Correlator:
         self._open = {incident.actor_key: incident for incident in store.open_incidents(conn)}
         self._idle_queue = [(incident.last_seen, key) for key, incident in self._open.items()]
         heapq.heapify(self._idle_queue)
+        self._queued = set(self._open)
         self._victims = {}
         if self.settings.link_by_host:
             recent = store.recent_victims(conn, sorted(VICTIM_TYPES), self.settings.max_open_incidents)
@@ -136,14 +139,20 @@ class Correlator:
         changes: List[IncidentChange] = []
         while self._idle_queue and self._idle_queue[0][0] + self._idle <= now:
             _, key = heapq.heappop(self._idle_queue)
+            self._queued.discard(key)
             incident = self._open.get(key)
             if incident is None:
                 continue
             if incident.last_seen + self._idle <= now:
                 changes.append(self._close(conn, incident, now))
             else:  # it had events since it was queued
-                heapq.heappush(self._idle_queue, (incident.last_seen, key))
+                self._queue_idle_check(incident)
         return changes
+
+    def _queue_idle_check(self, incident: Incident) -> None:
+        if incident.actor_key not in self._queued:
+            self._queued.add(incident.actor_key)
+            heapq.heappush(self._idle_queue, (incident.last_seen, incident.actor_key))
 
     def process_in(self, conn: sqlite3.Connection, event: Event) -> List[IncidentChange]:
         """process() inside the caller's transaction (used by a rebuild)."""
@@ -308,7 +317,7 @@ class Correlator:
             # own incident is already over
             return self._close(conn, incident, incident.last_seen + self._idle)
         if current is None:
-            heapq.heappush(self._idle_queue, (incident.last_seen, incident.actor_key))
+            self._queue_idle_check(incident)
         self._open[incident.actor_key] = incident
         escalated = not opened and severity_rank(incident.severity) > before
         return IncidentChange(OPENED if opened else UPDATED, incident, escalated)
