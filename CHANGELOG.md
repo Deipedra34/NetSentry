@@ -7,6 +7,8 @@ dates; the entries are taken from the commit history of each tag.
 
 ## [Unreleased]
 
+## [3.8.0] - 2026-12-29
+
 ### Added
 
 - **Incident correlation**, on by default: events of the same actor are
@@ -556,7 +558,8 @@ dates; the entries are taken from the commit history of each tag.
   ARP spoofing, SYN flood and traffic anomaly detectors, SQLite event
   storage, the web dashboard, and a native desktop app launcher.
 
-[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.7.0...HEAD
+[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.8.0...HEAD
+[3.8.0]: https://github.com/Deipedra34/NetSentry/compare/v3.7.0...v3.8.0
 [3.7.0]: https://github.com/Deipedra34/NetSentry/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/Deipedra34/NetSentry/compare/v3.5.0...v3.6.0
 [3.5.0]: https://github.com/Deipedra34/NetSentry/compare/v3.4.0...v3.5.0
