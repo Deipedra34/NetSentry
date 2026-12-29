@@ -55,3 +55,10 @@ def test_scheduled_runs_are_quick_and_time_limited() -> None:
 
 def test_errors_are_never_ignored() -> None:
     assert "continue-on-error" not in WORKFLOW.read_text(encoding="utf-8")
+
+
+def test_without_a_release_tag_only_the_current_commit_runs() -> None:
+    steps = {step.get("name"): step for step in load()["jobs"]["benchmark"]["steps"]}
+    for name in ("Prepare the base worktree", "Run the benchmarks on the base"):
+        assert steps[name]["if"] == "steps.choose.outputs.base != ''"
+    assert "no comparison" in steps["Compare and write the job summary"]["run"]

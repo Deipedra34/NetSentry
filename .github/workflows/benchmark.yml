@@ -67,16 +67,24 @@ jobs:
           if [ -n "${BASE_REF_INPUT}" ]; then
             ref="${BASE_REF_INPUT}"
           else
-            ref="$(git describe --tags --abbrev=0 HEAD^)"
+            # the newest release tag before this commit; a tag on the
+            # commit itself would compare it with itself
+            ref="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)"
+          fi
+          echo "flag=${flag}" >> "$GITHUB_OUTPUT"
+          if [ -z "${ref}" ]; then
+            echo "base=" >> "$GITHUB_OUTPUT"
+            echo "::notice::no release tag to compare with; only the current commit is measured"
+            exit 0
           fi
           # only an existing commit is accepted, whatever the input says
           base="$(git rev-parse --verify --quiet --end-of-options "${ref}^{commit}")" || {
             echo "::error::base_ref is not a branch, tag or commit of this repository"; exit 1; }
-          echo "flag=${flag}" >> "$GITHUB_OUTPUT"
           echo "base=${base}" >> "$GITHUB_OUTPUT"
           echo "Base commit ${base}, scale ${SCALE_INPUT:-quick}"
 
       - name: Prepare the base worktree
+        if: steps.choose.outputs.base != ''
         env:
           BASE: ${{ steps.choose.outputs.base }}
         run: |
@@ -89,6 +97,7 @@ jobs:
           cp -R benchmarks "${RUNNER_TEMP}/base/benchmarks"
 
       - name: Run the benchmarks on the base
+        if: steps.choose.outputs.base != ''
         env:
           FLAG: ${{ steps.choose.outputs.flag }}
         working-directory: ${{ runner.temp }}/base
@@ -114,12 +123,13 @@ jobs:
 
       - name: Compare and write the job summary
         if: always()
+        env:
+          BASE: ${{ steps.choose.outputs.base }}
         run: |
           set -euo pipefail
-          base="$(find "${RESULTS}/base" -maxdepth 1 -name '*.json' -print -quit)"
           current="$(find "${RESULTS}/current" -maxdepth 1 -name '*.json' -print -quit)"
-          if [ -z "${base}" ] || [ -z "${current}" ]; then
-            echo "::error::a benchmark run wrote no result file"
+          if [ -z "${current}" ]; then
+            echo "::error::the benchmark run of the current commit wrote no result file"
             exit 1
           fi
           {
@@ -127,6 +137,17 @@ jobs:
             echo
             python -m benchmarks report --format markdown "${current}"
             echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "${BASE}" ]; then
+            echo "No earlier release tag exists, so there is no comparison." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          base="$(find "${RESULTS}/base" -maxdepth 1 -name '*.json' -print -quit)"
+          if [ -z "${base}" ]; then
+            echo "::error::the benchmark run of the base wrote no result file"
+            exit 1
+          fi
+          {
             echo "## Compared with the base"
             echo
             python -m benchmarks compare --format markdown --output "${RESULTS}/compare.md" "${base}" "${current}" \
