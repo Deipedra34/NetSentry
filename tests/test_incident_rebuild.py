@@ -126,3 +126,32 @@ def test_rebuild_applies_retention() -> None:
     database = Database(":memory:")
     feed(Correlator(database, Config().incidents), "PORT_SCAN", "203.0.113.5")
     assert rebuild_incidents(database, Config(), at(400 * 86400)).incidents == 0
+
+
+def test_analyst_work_survives_a_rebuild() -> None:
+    database = Database(":memory:")
+    config = Config()
+    live = Correlator(database, config.incidents)
+    feed(live, "PORT_SCAN", "203.0.113.5", 0)
+    feed(live, "PORT_SCAN", "203.0.113.6", 1)
+    old = {i.actor_key: i.id for i in IncidentStore(database).list()[0]}["ip:203.0.113.5"]
+    with database.transaction() as conn:
+        store.set_analyst_status(conn, old, "acknowledged")
+        store.set_note(conn, old, "looking into it")
+        store.add_audit(conn, store.IncidentAuditEntry(at(5), "alice", "set_status", str(old), "", "ok"))
+    assert rebuild_incidents(database, config, at(10)).kept == 1
+    items = {i.actor_key: i for i in IncidentStore(database).list()[0]}
+    kept = items["ip:203.0.113.5"]
+    assert (kept.analyst_status, kept.note) == ("acknowledged", "looking into it")
+    assert kept.id != old
+    assert [entry.actor for entry in IncidentStore(database).audit(kept.id)] == ["alice"]
+    assert items["ip:203.0.113.6"].analyst_status == "new"
+
+
+def test_analyst_work_on_an_incident_that_no_longer_exists_is_dropped() -> None:
+    database = Database(":memory:")
+    config = Config()
+    feed(Correlator(database, config.incidents), "SYN_FLOOD", "203.0.113.5", 0, "x (target 10.0.0.1)")
+    with database.transaction() as conn:
+        conn.execute("UPDATE incidents SET fingerprint = 'other#9', note = 'n'")
+    assert rebuild_incidents(database, config, at(10)).kept == 0
