@@ -602,6 +602,7 @@ def run_web_dashboard(
         bind_host=config.web.host,
         siem_status=siem.status if siem is not None else lambda: _siem_not_running(config),
         live_stream_config=config.live_stream,
+        incidents_config=config.incidents,
         plugin_host=plugin_host,
     )
 

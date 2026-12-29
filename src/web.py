@@ -24,7 +24,7 @@ from flask import Flask, Response, flash, g, jsonify, redirect, render_template,
 
 from src.auth import CSRF_HEADER, ROLE_ADMIN, admin_required, csrf_token, login_required, passive_session
 from src.block_management import ACTOR_LOCAL, BlockFailed, BlockManager, BlockRefused, printable
-from src.config import AuthConfig, Config, LiveStreamConfig, ReportsConfig, validate_live_stream
+from src.config import AuthConfig, Config, IncidentsConfig, LiveStreamConfig, ReportsConfig, validate_live_stream
 from src.database import Database
 
 logger = logging.getLogger("netsentry.web")
@@ -831,6 +831,7 @@ def create_app(  # nosec B107
     siem_status: Optional[Callable[[], Dict[str, Any]]] = None,
     live_stream_config: Optional[LiveStreamConfig] = None,
     plugin_host: Optional[Any] = None,
+    incidents_config: Optional[IncidentsConfig] = None,
 ) -> Flask:
     """Builds the Flask app. refresh_interval just gets passed through to the
     template so the JS knows how often to poll. username/password enable
@@ -866,6 +867,10 @@ def create_app(  # nosec B107
     plugin_host is the capture's PluginHost (src/plugins/host.py) when
     plugins are enabled; /api/plugins reports on it. Without one (plugins
     off, or --web-only) plugins are reported as not running.
+
+    incidents_config (the config's incidents section; the defaults if None)
+    decides whether the incident pages and endpoints exist. They only read
+    and annotate incidents; correlating them is the capture's job.
     """
     app = Flask(__name__)
     app.config["NETSENTRY_DB"] = database
@@ -886,6 +891,13 @@ def create_app(  # nosec B107
             logger.info(
                 "auth.enabled is on, so web.username/web.password (Basic Auth) are ignored."
             )
+
+    incidents_config = incidents_config or IncidentsConfig()
+    if incidents_config.enabled:
+        # imported here: src/incidents/web.py uses this module's helpers
+        from src.incidents.web import init_incidents
+
+        init_incidents(app, database)
 
     # legacy Basic Auth, only when the session login isn't in use
     auth_required = bool(username and password) and not auth_enabled and not disable_auth
