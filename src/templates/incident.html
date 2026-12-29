@@ -1,0 +1,197 @@
+{% extends "auth_base.html" %}
+{% block title %}Incident {{ incident_id }} &middot; NetSentry{% endblock %}
+{% block styles %}{% include "incident_styles.css.html" %}
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1.25rem; font-size: 0.88rem; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 6rem; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem; font: inherit; font-size: 0.88rem; }
+  #note-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.88rem; }
+{% endblock %}
+{% block header_right %}
+<div class="user-nav">
+  {% if current_user %}<span>{{ current_user.username }} &middot; {{ current_user.role }}</span>{% endif %}
+  <a class="button" href="/incidents">All incidents</a>
+  <a class="button" href="/">Dashboard</a>
+</div>
+{% endblock %}
+{% block content %}
+<div class="page-head"><h2 id="title">Incident #{{ incident_id }}</h2><span id="badges"></span></div>
+<div id="flash" class="message" hidden></div>
+{% if write_refusal %}<div class="message error">{{ write_refusal }}</div>{% endif %}
+<dl class="facts" id="facts"></dl>
+
+<h3>Score</h3>
+<dl class="facts" id="score"></dl>
+
+<h3>Stages</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Stage</th><th>First event</th><th>Last event</th><th>Linked events</th></tr></thead>
+  <tbody id="timeline-body"></tbody>
+</table></div>
+
+<h3>Events</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Time</th><th>Type</th><th>Source</th><th>Stage</th><th>Details</th></tr></thead>
+  <tbody id="events-body"><tr><td colspan="5" class="empty">Loading&hellip;</td></tr></tbody>
+</table></div>
+<div class="pager" id="events-pager"></div>
+
+<h3>Analyst</h3>
+{% if can_write %}
+<form class="filters" id="status-form">
+  <select name="status" aria-label="Analyst status">
+    {% for value in analyst_statuses %}<option value="{{ value }}">{{ value.replace("_", " ").capitalize() }}</option>{% endfor %}
+  </select>
+  <button type="submit" class="button primary">Set status</button>
+</form>
+<form id="note-form">
+  <textarea name="note" maxlength="{{ max_note_length }}" aria-label="Note" placeholder="Note (plain text)"></textarea>
+  <button type="submit" class="button">Save note</button>
+</form>
+{% else %}
+<div id="note-text" class="muted"></div>
+{% endif %}
+<div class="table-wrap" style="margin-top: 1rem;"><table>
+  <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Details</th></tr></thead>
+  <tbody id="audit-body"></tbody>
+</table></div>
+<script>
+const STAGE_LABELS = {{ stage_labels|tojson }};
+const PAGE = {
+  id: {{ incident_id|tojson }},
+  canWrite: {{ can_write|tojson }},
+  csrfToken: {{ page_csrf_token|tojson }},
+  blocksPage: {{ blocks_page|tojson }},
+};
+{% include "incident_script.js.html" %}
+const SCORE_ROWS = [
+  ["base", "Highest event severity"], ["stages", "More than one stage"], ["volume", "Number of events"],
+  ["intel", "Threat intelligence"], ["progression", "Led to another incident"], ["total", "Total (at most 100)"],
+];
+
+function fact(list, name, value) {
+  const cell = el("dd");
+  cell.append(...(Array.isArray(value) ? value : [value === null || value === undefined ? "—" : String(value)]));
+  list.append(el("dt", name), cell);
+}
+
+function hostFacts(list, host) {
+  if (!host) return;
+  fact(list, "Threat intel", host.threat_intel || "nothing cached");
+  if (!host.block) {
+    fact(list, "Block", "not blocked");
+    return;
+  }
+  const until = host.block.expires_at ? "until " + formatTime(host.block.expires_at) : "permanently";
+  const text = `blocked ${until}${host.block.dry_run ? " (dry run, not applied)" : ""}`;
+  if (!PAGE.blocksPage) {
+    fact(list, "Block", text);
+    return;
+  }
+  const link = el("a", text);
+  link.href = "/blocks";
+  fact(list, "Block", [link]);
+}
+
+function linkList(ids) {
+  return ids.flatMap((id, index) => (index ? [", ", incidentLink(id, "#" + id)] : [incidentLink(id, "#" + id)]));
+}
+
+function show(incident) {
+  document.getElementById("title").textContent = `#${incident.id} ${incident.title}`;
+  document.getElementById("badges").replaceChildren(
+    badge(incident.severity), badge(incident.status), badge(incident.analyst_status));
+  const facts = document.getElementById("facts");
+  facts.replaceChildren();
+  fact(facts, "First seen", formatTime(incident.first_seen));
+  fact(facts, "Last seen", formatTime(incident.last_seen));
+  if (incident.closed_at) fact(facts, "Closed", formatTime(incident.closed_at));
+  fact(facts, "Events", incident.event_count);
+  hostFacts(facts, incident.host);
+  if (incident.pivot_from !== null) fact(facts, "Follows incident", linkList([incident.pivot_from]));
+  if (incident.led_to.length) fact(facts, "Led to", linkList(incident.led_to));
+
+  const score = document.getElementById("score");
+  score.replaceChildren();
+  for (const [key, name] of SCORE_ROWS) fact(score, name, incident.score_breakdown[key]);
+
+  const timeline = document.getElementById("timeline-body");
+  timeline.replaceChildren(...incident.timeline.map((entry) => {
+    const row = el("tr");
+    row.append(el("td", stageLabel(entry.stage)), el("td", formatTime(entry.first)),
+               el("td", formatTime(entry.last)), el("td", entry.events));
+    return row;
+  }));
+
+  const audit = document.getElementById("audit-body");
+  if (!incident.audit.length) emptyRow(audit, 4, "No changes yet.");
+  else audit.replaceChildren(...incident.audit.map((entry) => {
+    const row = el("tr");
+    row.append(el("td", formatTime(entry.timestamp)), el("td", entry.actor),
+               el("td", entry.action.replaceAll("_", " ")), el("td", entry.details));
+    return row;
+  }));
+
+  if (PAGE.canWrite) {
+    document.querySelector("#status-form select").value = incident.analyst_status;
+    document.querySelector("#note-form textarea").value = incident.note;
+  } else {
+    document.getElementById("note-text").textContent = incident.note || "No note.";
+  }
+}
+
+function eventRow(event) {
+  const row = el("tr");
+  row.append(el("td", formatTime(event.timestamp)), el("td", event.event_type), el("td", event.source_ip),
+             el("td", stageLabel(event.stage)), el("td", event.details));
+  return row;
+}
+
+async function loadIncident() {
+  try {
+    show(await api("/api/incidents/" + PAGE.id));
+  } catch (error) {
+    showMessage(error.message, "error");
+  }
+}
+
+async function loadEvents(page) {
+  try {
+    const data = await api(`/api/incidents/${PAGE.id}/events?page=${page}`);
+    const body = document.getElementById("events-body");
+    if (data.entries.length) body.replaceChildren(...data.entries.map(eventRow));
+    else emptyRow(body, 5, "No linked events.");
+    pager("events-pager", data, "Earlier", "Later", loadEvents);
+  } catch (error) {
+    showMessage(error.message, "error");
+  }
+}
+
+async function change(what, body) {
+  try {
+    await api(`/api/incidents/${PAGE.id}/${what}`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-CSRF-Token": PAGE.csrfToken},
+      body: JSON.stringify(body),
+    });
+    showMessage("Saved.", "success");
+    await loadIncident();
+  } catch (error) {
+    showMessage(error.message, "error");
+  }
+}
+
+if (PAGE.canWrite) {
+  document.getElementById("status-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    change("status", {status: event.target.elements.status.value});
+  });
+  document.getElementById("note-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    change("note", {note: event.target.elements.note.value});
+  });
+}
+loadIncident();
+loadEvents(1);
+</script>
+{% endblock %}

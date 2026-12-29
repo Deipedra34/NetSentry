@@ -39,7 +39,7 @@ def test_the_list_page(database: Database) -> None:
     assert '"credential_access": "Credential access"' in page
 
 
-@pytest.mark.parametrize("name", ["incidents.html", "incident_script.js.html"])
+@pytest.mark.parametrize("name", ["incidents.html", "incident.html", "incident_script.js.html"])
 def test_the_scripts_never_build_html(name: str) -> None:
     source = (TEMPLATES / name).read_text(encoding="utf-8")
     assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\|\s*safe", source)
@@ -57,3 +57,34 @@ def test_the_page_needs_a_login(database: Database, tmp_path: Path) -> None:
     assert client.get("/incidents").headers["Location"].startswith("/login")
     login(client, "victor")
     assert "victor" in _page(client, "/incidents")
+
+
+def test_the_detail_page_for_a_local_user(database: Database) -> None:
+    app = create_app(database, bind_host="127.0.0.1")
+    page = _page(app.test_client(), "/incidents/1")
+    assert 'id="status-form"' in page and 'id="note-form"' in page
+    assert f'csrfToken: "{app.config["NETSENTRY_LOCAL_CSRF_TOKEN"]}"' in page
+    assert "blocksPage: true" in page
+    # stored text is only ever loaded by the script, never in the page
+    assert "alert(1)" not in page
+
+
+def test_the_detail_page_is_read_only_for_a_viewer(database: Database, tmp_path: Path) -> None:
+    add_user(database, "first-admin")
+    add_user(database, "victor", role="viewer")
+    client = make_app(database, tmp_path).test_client()
+    login(client, "victor")
+    page = _page(client, "/incidents/1")
+    assert 'id="note-form"' not in page
+    assert "canWrite: false" in page and "csrfToken: null" in page
+
+
+def test_the_detail_page_on_an_open_network_dashboard_says_why(database: Database) -> None:
+    page = _page(create_app(database, bind_host="0.0.0.0").test_client(), "/incidents/1")
+    assert 'id="note-form"' not in page
+    assert "auth.enabled: true" in page and "csrfToken: null" in page
+
+
+@pytest.mark.parametrize("path", ["/incidents/99", "/incidents/" + "9" * 30, "/incidents/x"])
+def test_unknown_incident_pages_are_404(database: Database, path: str) -> None:
+    assert create_app(database).test_client().get(path).status_code == 404

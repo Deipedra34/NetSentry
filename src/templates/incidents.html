@@ -69,7 +69,7 @@ async function load(page) {
     const body = document.getElementById("incidents-body");
     if (data.entries.length) body.replaceChildren(...data.entries.map(incidentRow));
     else emptyRow(body, 7, "No incidents match.");
-    pager("incidents-pager", data, "Newer", "Older", load);
+    pager("incidents-pager", data, "Previous", "Next", load);
     document.getElementById("last-updated").textContent =
       `${data.summary.open} open, updated ${new Date().toLocaleTimeString()}`;
     document.getElementById("flash").hidden = true;

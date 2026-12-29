@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from flask import Flask, g, jsonify, render_template, request
 
-from src.auth import CSRF_HEADER, admin_required, login_required
+from src.auth import CSRF_HEADER, ROLE_ADMIN, admin_required, csrf_token, login_required
 from src.block_management import ACTOR_LOCAL
 from src.database import Database
 from src.incidents.actors import host_of
@@ -175,6 +175,29 @@ def init_incidents(app: Flask, database: Database, auth_enabled: bool = False, b
                 for name, label in (("status", "Status"), ("analyst_status", "Analyst status"),
                                     ("severity", "Severity"), ("stage", "Stage"))
             ],
+        )
+
+    @app.route("/incidents/<int:incident_id>")
+    @login_required
+    def incident_page(incident_id: int) -> Any:
+        """One incident. The page loads its content from the API; the
+        controls are there only for those allowed to use them."""
+        if incident_id > MAX_ID or incidents.get(incident_id) is None:
+            return NOT_FOUND, 404
+        user = g.get("current_user")
+        is_admin = not auth_enabled or (user is not None and user.role == ROLE_ADMIN)
+        refusal = write_refusal() if is_admin else None
+        can_write = is_admin and refusal is None
+        return render_template(
+            "incident.html",
+            incident_id=incident_id,
+            stage_labels=STAGE_LABELS,
+            analyst_statuses=ANALYST_STATUSES,
+            max_note_length=MAX_NOTE_LENGTH,
+            can_write=can_write,
+            write_refusal=refusal,
+            page_csrf_token=(csrf_token() if auth_enabled else local_csrf_token) if can_write else None,
+            blocks_page="blocks_page" in app.view_functions,
         )
 
     @app.route("/api/incidents")
