@@ -63,8 +63,10 @@ def _time(name: str) -> Optional[datetime]:
     if value is None:
         return None
     try:
-        # "+00:00" arrives as " 00:00" when a client doesn't encode it
-        moment = datetime.fromisoformat(value.replace(" ", "+") if "T" in value else value)
+        # "+00:00" arrives as " 00:00" when a client doesn't encode it, and
+        # Python 3.10 doesn't read a final "Z"
+        text = value.replace(" ", "+") if "T" in value else value
+        moment = datetime.fromisoformat(f"{text[:-1]}+00:00" if text.endswith("Z") else text)
     except ValueError:
         raise BadParameter(f"{name} must be an ISO 8601 time") from None
     return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment
