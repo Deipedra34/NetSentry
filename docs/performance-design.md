@@ -223,9 +223,11 @@ It classifies a change as improved, regressed or unchanged:
 
 CI runs never publish numbers. The benchmark workflow is manual and
 weekly, never required, and compares two commits on the same runner one
-after the other, so machine differences mostly cancel out. Even then,
-shared runners are noisy, and their numbers are not NetSentry's
-performance.
+after the other, so machine differences mostly cancel out. It runs at the
+quick scale unless asked otherwise, because the larger ones take too long
+on a shared runner. Even then, shared runners are noisy, and their
+numbers are not NetSentry's performance: a regression there is a warning
+in the job summary, and only a real error fails the job.
 
 ## Synthetic traffic
 
