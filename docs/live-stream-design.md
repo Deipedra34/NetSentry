@@ -88,6 +88,14 @@ DetectionEngine --INSERT--> SQLite <-- SharedPoller thread (one per web process)
   appends to the client's queue and moves on. A full queue drops its oldest
   entries; the client is told once, with a single `dropped` notice, how many
   it missed. Memory per client is capped by `client_queue_size`.
+- **Incidents travel beside events.** With incidents on, a tick also reads
+  the incidents whose `revision` is above the last one sent. Every write to
+  an incident raises that number, so changes made by another process are
+  found without a second channel. Each poll sends an incident at most once,
+  in its latest state, and at most a fixed number of them; the rest follow
+  on the next tick. The frames carry no `id:`, so they never move a
+  client's event cursor, and they aren't replayed: every frame carries the
+  complete counts, so a missed one is made up for by the next.
 - **Rate limiting at fan-out.** Each subscriber has a limiter that lets at
   most `max_events_per_second` events through per one-second window and
   counts the rest by event type. When the window ends, the counts go out as

@@ -960,7 +960,7 @@ standard library, and it is on by default.
   new ones.
 - A status indicator shows *live*, *connecting*, *reconnecting* or
   *offline*, and the time of the last event.
-- The summary cards (event counts) update as events arrive. The charts
+- The summary cards (event and incident counts) update as events arrive. The charts
   and the events table refresh at most once every five seconds while events
   keep coming, and while the stream is healthy the dashboard stops its
   periodic re-fetch of the events table (blocked IPs and SIEM status still
@@ -1093,6 +1093,7 @@ name and one line of JSON `data:`:
 | `hello` | none | sent first: `last_id`, `replayed`, `resync`, `poll_interval_ms`, `heartbeat_seconds` |
 | `event` | the event's database id | the same fields as one item of `/api/events` |
 | `summary` | the highest id it covers | `suppressed`, `by_type` (counts per event type), `reason` (`rate_limit` or `backlog`) |
+| `incident` | none | `change` (`opened`, `updated` or `closed`), `incident` (as in `/api/incidents`, without the analyst's note) and `summary` (open incidents per severity); not replayed when resuming |
 | `dropped` | none | `dropped`: how many entries this client's queue lost |
 | `auth` | none | `reason`: `expired`, `idle`, `disabled`, `deleted` or `logged_out`; the stream ends |
 
