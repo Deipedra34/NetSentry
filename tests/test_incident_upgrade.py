@@ -34,6 +34,8 @@ def test_old_events_get_incidents_from_one_rebuild(tmp_path: Path, monkeypatch: 
     _old_database(path)
     config = tmp_path / "config.yaml"
     config.write_text(f"database: {{path: {path.as_posix()}}}\nincidents: {{keep_days: 0}}\n", encoding="utf-8")
+    # it would configure the logger for every test after this one
+    monkeypatch.setattr(main, "setup_logging", lambda **settings: None)
     monkeypatch.setattr("sys.argv", ["main.py", "-c", str(config), "--rebuild-incidents"])
     assert main.main() == 0
     assert "Rebuilt 2 incident(s) from 3 event(s)" in capsys.readouterr().out
