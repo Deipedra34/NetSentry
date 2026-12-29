@@ -97,6 +97,10 @@ def to_ecs(record: Dict[str, Any], settings: FormatSettings) -> Dict[str, Any]:
                 "source": _threat_intel(record, "source"),
                 "destination": _threat_intel(record, "destination"),
             },
+            "incident": {
+                key: record.get(f"incident_{key}")
+                for key in ("id", "change", "status", "actor", "score", "stages", "event_count", "first_seen")
+            },
             "truncated": record.get("truncated"),
             "test": record.get("test"),
         },

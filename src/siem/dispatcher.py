@@ -20,12 +20,13 @@ from typing import Any, Callable, Dict, List, Optional
 
 from src.config import Config, SiemDestinationConfig, parse_siem_destinations
 from src.database import Event, ThreatIntelResult
+from src.incidents.models import Incident
 from src.packet_info import PacketInfo
 from src.siem.cef import format_cef
 from src.siem.file_output import FileTransport
 from src.siem.formatting import FormatSettings
 from src.siem.json_format import format_json
-from src.siem.normalize import make_test_event, normalize_event
+from src.siem.normalize import make_test_event, normalize_event, normalize_incident
 from src.siem.rfc5424 import format_rfc5424
 from src.siem.sender import DEFAULT_FLUSH_TIMEOUT, STATE_DISABLED, DestinationSender
 from src.siem.severity import SYSLOG_FACILITIES, event_severity, facility_code, meets_min_severity
@@ -217,6 +218,18 @@ class SiemForwarder:
         )
         for sender in targets:
             sender.submit(record)
+
+    def forward_incident(self, incident: Incident, change: str) -> None:
+        """Queues a summary of incident for every destination whose
+        min_severity it meets (incidents.siem_summary)."""
+        record = normalize_incident(
+            incident, change, sensor=self.hostname, include_details=self.include_details
+        )
+        for destination in self.destinations:
+            if destination.sender is not None and meets_min_severity(
+                incident.severity, destination.config.min_severity
+            ):
+                destination.sender.submit(record)
 
     def close(self, flush_timeout: float = DEFAULT_FLUSH_TIMEOUT) -> None:
         """Flushes every destination at the same time for about

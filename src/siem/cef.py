@@ -34,6 +34,8 @@ _CUSTOM_FIELDS: Tuple[Tuple[str, str, str], ...] = (
     ("cn2", "sourceVirusTotalMalicious", "source_vt_malicious"),
     ("cn3", "destinationAbuseScore", "destination_abuse_score"),
     ("flexNumber1", "schemaVersion", "schema_version"),
+    ("flexNumber2", "incidentId", "incident_id"),
+    ("flexString1", "incidentChange", "incident_change"),
 )
 
 

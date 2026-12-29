@@ -13,6 +13,8 @@ destination_ip, destination_port, protocol, interface, details,
 {source,destination}_{country,country_code,city,asn,as_org},
 {source,destination}_{abuse_score,abuse_reports,vt_malicious,vt_engines},
 and test (only on the synthetic --siem-test event).
+
+normalize_incident() adds incident_* fields for incident summaries.
 """
 
 from __future__ import annotations
@@ -22,6 +24,8 @@ from typing import Any, Callable, Dict, Mapping, Optional
 
 from src.addresses import parse_address
 from src.database import Event, ThreatIntelResult
+from src.incidents.actors import host_of
+from src.incidents.models import Incident
 from src.packet_info import PacketInfo
 from src.siem.sanitize import MAX_DETAILS_LENGTH, clean_text
 from src.siem.severity import event_severity, severity_score
@@ -59,6 +63,10 @@ _THREAT_FIELDS = {
 }
 
 GeoLookup = Callable[[str], Mapping[str, Any]]
+
+
+# event_type of the incident summaries (incidents.siem_summary)
+INCIDENT_EVENT_TYPE = "incident"
 
 
 def event_name(event_type: str) -> str:
@@ -128,6 +136,36 @@ def _put(record: Dict[str, Any], key: str, value: Any, max_length: int = 256) ->
         if not value:
             return
     record[key] = value
+
+
+def normalize_incident(
+    incident: Incident, change: str, *, sensor: str = "", include_details: bool = True
+) -> Dict[str, Any]:
+    """The normalized field set for an incident summary: the same base
+    fields as an alert of type "incident", plus the incident_* ones.
+    change says why it is sent ("opened", "escalated", "closed"). The
+    analyst's note is never part of it, nor are event details."""
+    record = normalize_event(
+        Event(
+            event_type=INCIDENT_EVENT_TYPE,
+            source_ip=host_of(incident.actor_key) or "",
+            details=f"{incident.title}, {incident.event_count} event(s), score {incident.score.total}",
+            timestamp=incident.last_seen,
+        ),
+        sensor=sensor,
+        include_details=include_details,
+    )
+    record["severity"] = incident.severity
+    record["severity_score"] = severity_score(incident.severity)
+    _put(record, "incident_id", incident.id)
+    _put(record, "incident_change", change)
+    _put(record, "incident_status", incident.status)
+    _put(record, "incident_actor", incident.actor_key)
+    _put(record, "incident_score", incident.score.total)
+    _put(record, "incident_stages", ",".join(incident.stages))
+    _put(record, "incident_event_count", incident.event_count)
+    _put(record, "incident_first_seen", format_timestamp(incident.first_seen))
+    return record
 
 
 def normalize_event(
