@@ -46,3 +46,32 @@ linked to the one it was attacked in, and that one's score goes up. The
 two stay separate incidents. Whitelisted addresses never link incidents:
 everyone talks to a DNS server or gateway. `link_by_host: false` turns
 the links off.
+
+## Stages
+
+Each event type stands for one step of an attack:
+
+| Stage | Event types |
+|---|---|
+| Reconnaissance | `PORT_SCAN`, `PING_SWEEP` |
+| Credential access | `BRUTE_FORCE` |
+| Command and control | `BEACONING`, `DNS_TUNNEL`, `TLS_ANOMALY` |
+| Exfiltration | `DATA_EXFILTRATION` |
+| Network manipulation | `ARP_SPOOF`, `NDP_SPOOF`, `ROGUE_DHCP_SERVER`, `DHCP_STARVATION`, `ROGUE_RA`, `RA_FLOOD`, `ROGUE_DHCPV6_SERVER` |
+| Impact | `SYN_FLOOD`, `ICMP_FLOOD` |
+| Anomaly | `TRAFFIC_ANOMALY`, `ML_ANOMALY`, `ICMP_OVERSIZED` |
+| Other | plugin events without a declared stage |
+
+This is a simplified model made for NetSentry. It borrows a few familiar
+names, but it is **not** the official MITRE ATT&CK matrix, doesn't map to
+its technique ids and claims no coverage of it.
+
+Plugins declare a `stage` per event type (see [plugins.md](plugins.md)).
+Any type can be moved with `stage_overrides`:
+
+```yaml
+incidents:
+  stage_overrides:
+    TLS_ANOMALY: anomaly
+    plugin_telnet_watch_telnet_attempt: credential_access
+```
