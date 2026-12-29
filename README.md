@@ -1756,6 +1756,66 @@ silently. To clean it up by hand:
 
 ---
 
+## Incident Correlation
+
+Detectors raise single events; NetSentry groups the ones that belong
+together into **incidents**. A port scan, the brute force run after it
+and later beaconing from the same address become one entry on the
+dashboard's **Incidents** page, with a timeline by stage and a score from
+0 to 100. It is on by default, works on the events database only, and
+never blocks anything.
+
+- **Grouped by actor:** the source address, the /64 network for IPv6, the
+  MAC address for DHCP, NDP and router advertisement attacks, and the
+  target for floods, whose sources are usually spoofed.
+- **Linked when a victim starts to act:** if a host that was brute forced
+  or flooded shows later-stage activity itself, its incident points back
+  to the one it was attacked in.
+- **Scored openly:** the event types' severity, the number of stages, the
+  volume, cached threat intel and progression each add points, and the
+  page shows how many.
+- **Worked on:** admins mark incidents acknowledged, resolved or false
+  positive and add a note; every change is in an audit log.
+- **Bounded:** at most `max_open_incidents` are open at once, so a flood
+  of spoofed sources can't fill memory or the database.
+
+```yaml
+incidents:
+  enabled: true
+  window_seconds: 900
+  idle_close_seconds: 1800
+  notifications:
+    enabled: false      # announce incidents on the notification channels
+    min_severity: high
+  siem_summary: false   # send incident summaries to the SIEM
+```
+
+```bash
+python main.py --list-incidents --status open
+python main.py --show-incident 12
+python main.py --set-incident-status 12 resolved
+python main.py --rebuild-incidents    # recompute from the stored events; stop NetSentry first
+```
+
+After upgrading, only new events are correlated until you run
+`--rebuild-incidents` once.
+
+### What it does not do
+
+- The stages are a simplified model made for NetSentry, **not** the
+  official MITRE ATT&CK matrix.
+- An actor is an address: an attacker who changes addresses is several
+  actors, and everyone behind one NAT address is one.
+- The score is a rule of thumb for sorting, not a probability.
+- It sees only what the detectors report, on this one sensor. It is not a
+  SIEM or a case management tool.
+
+**More:** [docs/incidents.md](docs/incidents.md) has every setting, the
+API, the scoring table and all limits;
+[docs/incidents-design.md](docs/incidents-design.md) the design.
+
+---
+
 ## Threat Intelligence Lookups
 
 NetSentry can look up the source IP behind a critical event on
