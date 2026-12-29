@@ -51,6 +51,9 @@ dashboard. It can also be forwarded to Splunk, Elastic, Wazuh, Graylog or any
 syslog collector as RFC 5424 syslog, CEF or JSON (see
 [SIEM and Syslog Forwarding](#siem-and-syslog-forwarding)).
 
+Events of the same attacker are grouped into scored incidents with a
+timeline (see [Incident Correlation](#incident-correlation)).
+
 You can add detectors of your own as small Python plugins, off by default
 (see [Plugins](#plugins)).
 
@@ -201,6 +204,16 @@ netsentry/
 │   │   ├── sender.py             # Per-destination queue + background sender, backoff
 │   │   └── dispatcher.py         # SiemForwarder: engine hook, --siem-test, status
 │   ├── auth.py                   # Dashboard accounts: hashing, sessions, CSRF, roles
+│   ├── incidents/                # Incident correlation (see "Incident Correlation")
+│   │   ├── stages.py, scoring.py # Event type -> stage, and the score
+│   │   ├── actors.py             # Whose incident an event belongs to
+│   │   ├── correlator.py         # Events -> incidents, bounded and deterministic
+│   │   ├── store.py, models.py   # The incident tables
+│   │   ├── service.py, lease.py  # Engine hook; one correlator per database
+│   │   ├── notify.py             # Which changes are announced
+│   │   ├── rebuild.py            # Recomputing incidents from stored events
+│   │   ├── analyst.py            # Status and notes, audited
+│   │   └── web.py, cli.py        # Pages and API; the incident commands
 │   ├── block_management.py       # Manual block/unblock, safety rules, audit log
 │   ├── web.py                    # Flask app, JSON API, login, self-signed TLS setup
 │   └── templates/
@@ -209,6 +222,8 @@ netsentry/
 │       ├── login.html
 │       ├── admin_users.html       # Admin-only user management
 │       ├── blocks.html            # Blocked IPs management (active, history, audit log)
+│       ├── incidents.html         # Incident list
+│       ├── incident.html          # One incident
 │       └── setup_required.html    # Shown until the first admin exists
 ├── data/
 │   ├── ja3_blocklist.txt         # User-supplied JA3 threat intel (empty by default)
@@ -653,6 +668,11 @@ python main.py --help
 --unblock IP            Lift the block on an IP or CIDR range
 --list-blocks           List the active blocks
 --audit-log             Show the block management audit log (with --limit N, default 50)
+--list-incidents        List incidents (with --status open|closed, --severity LEVEL, --limit N)
+--show-incident ID      Show one incident with its score, stages and events
+--set-incident-status ID STATUS
+                        Set new, acknowledged, resolved or false_positive
+--rebuild-incidents     Recompute every incident from the stored events (stop NetSentry first)
 --siem-test             Send a synthetic test event to every SIEM destination and exit (no capture)
 --notify-test           Send a test notification to every enabled channel and exit (no capture)
 --list-plugins          List configured plugins and unlisted plugin files, without importing any
