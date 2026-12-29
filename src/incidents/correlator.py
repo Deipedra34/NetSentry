@@ -21,7 +21,7 @@ from src.addresses import DEFAULT_AGGREGATE_PREFIX_LENGTH, canonical_or_raw
 from src.config import IncidentsConfig
 from src.database import Database, Event
 from src.incidents import store
-from src.incidents.actors import actor_key
+from src.incidents.actors import OVERFLOW_PREFIX, actor_key
 from src.incidents.models import Incident
 from src.incidents.scoring import intel_flagged, never_lower, score, severity_rank
 from src.incidents.stages import StageTable
@@ -32,6 +32,8 @@ logger = logging.getLogger("netsentry.incidents")
 OPENED = "opened"
 UPDATED = "updated"
 CLOSED = "closed"
+# the overflow warning is logged at most this often (event time)
+OVERFLOW_WARNING_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -71,6 +73,7 @@ class Correlator:
         # (a last_seen it once had, actor key) per open incident, earliest
         # first, so an idle check looks only at the ones that may be due
         self._idle_queue: List[Tuple[datetime, str]] = []
+        self._overflow_warned: Optional[datetime] = None
         with self.database.transaction() as conn:
             self._load(conn)
 
@@ -137,6 +140,12 @@ class Correlator:
         key = actor_key(event.event_type, event.source_ip, event.details, self.prefix_length)
         changes = self.close_idle_in(conn, when)
         incident = self._joinable(conn, key, when)
+        if self._full(key):
+            # no room for one more open incident: this actor's events go to
+            # the stage's shared overflow incident
+            key = f"{OVERFLOW_PREFIX}{stage}"
+            self._warn_overflow(when)
+            incident = self._joinable(conn, key, when)
         if incident is None:
             incident = self._new(conn, key, event.id, when, changes)
         changes.append(self._add(conn, incident, event, stage, when))
@@ -144,7 +153,10 @@ class Correlator:
 
     def _fits(self, incident: Incident, when: datetime) -> bool:
         """Within window_seconds of the incident on either side: events can
-        arrive a little out of order."""
+        arrive a little out of order. An overflow incident covers one
+        window from its start and no more."""
+        if incident.overflow:
+            return incident.first_seen <= when <= incident.first_seen + self._window
         return incident.first_seen - self._window <= when <= incident.last_seen + self._window
 
     def _joinable(self, conn: sqlite3.Connection, key: str, when: datetime) -> Optional[Incident]:
@@ -164,7 +176,21 @@ class Correlator:
         previous = self._open.get(key)
         if previous is not None and previous.last_seen < when:
             changes.append(self._close(conn, previous, when))
-        return Incident(actor_key=key, first_event_id=event_id, first_seen=when, last_seen=when)
+        return Incident(actor_key=key, first_event_id=event_id, first_seen=when, last_seen=when,
+                        overflow=key.startswith(OVERFLOW_PREFIX))
+
+    def _full(self, key: str) -> bool:
+        """No open incident for key and no room for another."""
+        return key not in self._open and len(self._open) >= self.settings.max_open_incidents
+
+    def _warn_overflow(self, when: datetime) -> None:
+        last = self._overflow_warned
+        if last is None or abs(when - last) >= timedelta(seconds=OVERFLOW_WARNING_SECONDS):
+            self._overflow_warned = when
+            logger.warning(
+                "%d incidents are open (incidents.max_open_incidents); events of new actors go to shared "
+                "overflow incidents until some close", len(self._open),
+            )
 
     def _close(self, conn: sqlite3.Connection, incident: Incident, now: datetime) -> IncidentChange:
         """Closes an open incident. closed_at is when it had been idle long
