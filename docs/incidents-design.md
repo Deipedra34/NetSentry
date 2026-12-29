@@ -149,9 +149,13 @@ other.
 | progression | +10 |
 
 The total is capped at 100. Severity: below 25 low, below 50 medium,
-below 75 high, else critical. Every component is stored and shown. While
-an incident is open, its score never goes down; only a rebuild
-recomputes it from scratch.
+below 75 high, else critical. Every component is stored and shown. An
+incident's score never goes down; only a rebuild recomputes it from
+scratch.
+
+The base uses the event type's level. A plugin may give a single event
+another severity, but the events table doesn't store it, so the score
+ignores it rather than differ after a rebuild.
 
 ## Lifecycle and statuses
 
@@ -184,16 +188,25 @@ Indexes cover actor key, status, severity and last seen.
 
 Two correlators on one database would duplicate incidents, so a lease
 row (`incident_lease`) is taken with an expiry and renewed while
-running. A second instance finds the lease held and runs without a
-correlator. `--web-only` never correlates; it only reads.
+running. A second instance finds the lease held, logs it and runs
+without a correlator, trying again every tick: it takes over when the
+first one stops or its lease expires (2 minutes). It doesn't go back for
+the events it saw while waiting. `--web-only` never correlates; it only
+reads.
 
 ## Rebuild
 
 `--rebuild-incidents` deletes and recomputes all incidents in one
 transaction, feeding every stored event through the same correlator
-code. Analyst status and notes are carried over by fingerprint (actor
-key plus first event id). Tests check that the live path and a rebuild
-give the same incidents.
+code. It needs the lease, so it refuses to run next to a correlating
+instance. Incidents get new ids; analyst status, notes and audit entries
+are carried over by fingerprint (actor key plus first event id). When
+changed settings give an incident another key or first event, its
+analyst state has nowhere to go and is not carried over.
+
+Tests check that the live path and a rebuild give the same incidents.
+Two things can still differ: the threat intel points, when the cache
+changed since, and incidents of a time when nothing was correlating.
 
 ## Text and escaping
 
