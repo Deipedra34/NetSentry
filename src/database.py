@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from src.addresses import canonical_or_raw
 
@@ -298,6 +299,7 @@ CREATE TABLE IF NOT EXISTS block_history (
     dry_run INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_block_history_removed_at ON block_history (removed_at);
+
 """
 
 _USER_COLUMNS = "id, username, password_hash, role, created_at, last_login_at, disabled"
@@ -1152,6 +1154,19 @@ class Database:
             )
             self._conn.commit()
         return cursor.rowcount
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """The connection, with the lock held, as one transaction: committed
+        when the block ends, rolled back if it raises. For code that
+        keeps its own tables in this database (src/incidents/store.py)."""
+        with self._lock:
+            try:
+                yield self._conn
+            except BaseException:
+                self._conn.rollback()
+                raise
+            self._conn.commit()
 
     def close(self) -> None:
         """closes the connection, call this when you're done with it"""
