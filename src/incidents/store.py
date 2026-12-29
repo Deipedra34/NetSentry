@@ -24,6 +24,7 @@ _COLUMNS = (
     "first_event_id", "first_seen", "last_seen", "closed_at", "progressed", "pivot_from", "overflow",
     "note", "fingerprint",
 )
+_NEXT_REVISION = "(SELECT COALESCE(MAX(revision), 0) + 1 FROM incidents)"
 # what the analyst owns: the correlator never writes these to an existing row
 _ANALYST_COLUMNS = ("analyst_status", "note")
 # ?sort= value -> ORDER BY clause; never built from request text
@@ -114,7 +115,8 @@ def insert_incident(conn: sqlite3.Connection, incident: Incident) -> Incident:
     """Writes a new incident and sets its id."""
     placeholders = ", ".join("?" for _ in _COLUMNS)
     cursor = conn.execute(
-        f"INSERT INTO incidents ({', '.join(_COLUMNS)}) VALUES ({placeholders})", _values(incident)
+        f"INSERT INTO incidents ({', '.join(_COLUMNS)}, revision) VALUES ({placeholders}, {_NEXT_REVISION})",
+        _values(incident),
     )
     incident.id = cursor.lastrowid
     return incident
@@ -126,7 +128,9 @@ def update_incident(conn: sqlite3.Connection, incident: Incident) -> None:
     read the incident."""
     state = {c: v for c, v in zip(_COLUMNS, _values(incident), strict=True) if c not in _ANALYST_COLUMNS}
     assignments = ", ".join(f"{column} = ?" for column in state)
-    conn.execute(f"UPDATE incidents SET {assignments} WHERE id = ?", (*state.values(), incident.id))
+    conn.execute(
+        f"UPDATE incidents SET {assignments}, revision = {_NEXT_REVISION} WHERE id = ?", (*state.values(), incident.id)
+    )
 
 
 def attach_event(conn: sqlite3.Connection, incident_id: int, event_id: int, stage: str) -> bool:
@@ -158,6 +162,24 @@ def latest_for_actor(conn: sqlite3.Connection, actor_key: str) -> Optional[Incid
         "SELECT * FROM incidents WHERE actor_key = ? ORDER BY last_seen DESC, id DESC LIMIT 1", (actor_key,)
     ).fetchone()
     return _row(row) if row else None
+
+
+@dataclass
+class ChangedIncidents:
+    """Incidents changed after a revision, oldest change first, and the
+    table's highest revision and id."""
+
+    rows: List[Tuple[int, Incident]]
+    max_revision: int
+    max_id: int
+
+
+def changed_after(conn: sqlite3.Connection, revision: int, limit: int) -> ChangedIncidents:
+    rows = conn.execute(
+        "SELECT * FROM incidents WHERE revision > ? ORDER BY revision LIMIT ?", (revision, limit)
+    ).fetchall()
+    top = conn.execute("SELECT COALESCE(MAX(revision), 0), COALESCE(MAX(id), 0) FROM incidents").fetchone()
+    return ChangedIncidents([(row["revision"], _row(row)) for row in rows], top[0], top[1])
 
 
 def recent_victims(
@@ -262,7 +284,8 @@ def stage_timeline(conn: sqlite3.Connection, incident_id: int) -> List[Dict[str,
 def close_incident(conn: sqlite3.Connection, incident_id: int, closed_at: datetime) -> bool:
     """Marks an open incident closed; False if it wasn't open."""
     cursor = conn.execute(
-        "UPDATE incidents SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'open'",
+        f"UPDATE incidents SET status = 'closed', closed_at = ?, revision = {_NEXT_REVISION} "
+        "WHERE id = ? AND status = 'open'",
         (closed_at.isoformat(), incident_id),
     )
     return cursor.rowcount == 1
@@ -287,13 +310,17 @@ def prune_closed(conn: sqlite3.Connection, before: datetime) -> int:
 def set_analyst_status(conn: sqlite3.Connection, incident_id: int, status: str) -> bool:
     if status not in ANALYST_STATUSES:
         raise ValueError(f"unknown analyst status {status!r}")
-    cursor = conn.execute("UPDATE incidents SET analyst_status = ? WHERE id = ?", (status, incident_id))
+    cursor = conn.execute(
+        f"UPDATE incidents SET analyst_status = ?, revision = {_NEXT_REVISION} WHERE id = ?", (status, incident_id)
+    )
     return cursor.rowcount == 1
 
 
 def set_note(conn: sqlite3.Connection, incident_id: int, note: str) -> bool:
     """Stores an already cleaned note (models.clean_note())."""
-    cursor = conn.execute("UPDATE incidents SET note = ? WHERE id = ?", (note, incident_id))
+    cursor = conn.execute(
+        f"UPDATE incidents SET note = ?, revision = {_NEXT_REVISION} WHERE id = ?", (note, incident_id)
+    )
     return cursor.rowcount == 1
 
 

@@ -197,3 +197,20 @@ def test_latest_for_actor_goes_by_time_not_id() -> None:
         newest = store.insert_incident(conn, incident(last_seen=at(500)))
         store.insert_incident(conn, incident(last_seen=at(5), first_event_id=2))
         assert store.latest_for_actor(conn, "ip:192.0.2.1").id == newest.id
+
+
+def test_changes_can_be_read_after_a_revision() -> None:
+    database = _filled()
+    with database.transaction() as conn:
+        everything = store.changed_after(conn, 0, 10)
+        assert [i.id for _, i in everything.rows] == [1, 2, 3]
+        last = everything.max_revision
+        assert store.changed_after(conn, last, 10).rows == []
+        store.set_analyst_status(conn, 2, "acknowledged")
+        store.set_note(conn, 1, "n")
+        store.close_incident(conn, 2, at(1000))
+        changed = store.changed_after(conn, last, 10)
+        # each incident once, in the order of its latest change
+        assert [i.id for _, i in changed.rows] == [1, 2]
+        assert (changed.max_revision, changed.max_id) == (last + 3, 3)
+        assert len(store.changed_after(conn, 0, 1).rows) == 1

@@ -32,6 +32,7 @@ def _snapshot(database: Database) -> List[Dict[str, Any]]:
     for row in rows:
         data = dict(row)
         data["links"] = links[data.pop("id")]
+        del data["revision"]  # counts changes, not part of an incident
         data["pivot_from"] = prints.get(data["pivot_from"])
         result.append(data)
     return sorted(result, key=lambda data: data["fingerprint"])

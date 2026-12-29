@@ -328,12 +328,16 @@ CREATE TABLE IF NOT EXISTS incidents (
     pivot_from INTEGER,
     overflow INTEGER NOT NULL DEFAULT 0,
     note TEXT NOT NULL DEFAULT '',
-    fingerprint TEXT NOT NULL
+    fingerprint TEXT NOT NULL,
+    -- goes up with every change to any incident, so a reader (the live
+    -- stream) can ask for what changed since it last looked
+    revision INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_actor_key ON incidents (actor_key);
 CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents (status);
 CREATE INDEX IF NOT EXISTS idx_incidents_severity ON incidents (severity);
 CREATE INDEX IF NOT EXISTS idx_incidents_last_seen ON incidents (last_seen);
+CREATE INDEX IF NOT EXISTS idx_incidents_revision ON incidents (revision);
 
 CREATE TABLE IF NOT EXISTS incident_events (
     incident_id INTEGER NOT NULL,
