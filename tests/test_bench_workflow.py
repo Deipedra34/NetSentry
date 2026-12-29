@@ -62,3 +62,12 @@ def test_without_a_release_tag_only_the_current_commit_runs() -> None:
     for name in ("Prepare the base worktree", "Run the benchmarks on the base"):
         assert steps[name]["if"] == "steps.choose.outputs.base != ''"
     assert "no comparison" in steps["Compare and write the job summary"]["run"]
+
+
+def test_a_regression_is_a_warning_and_a_failed_comparison_an_error() -> None:
+    steps = {step.get("name"): step for step in load()["jobs"]["benchmark"]["steps"]}
+    run = steps["Compare and write the job summary"]["run"]
+    assert "--fail-on-regression" in run
+    regressed, failed = run.split('elif [ "${status}" -ne 0 ]')
+    assert "::warning::" in regressed and "exit 1" not in regressed.split("status=0")[1]
+    assert "exit 1" in failed

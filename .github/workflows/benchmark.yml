@@ -150,9 +150,20 @@ jobs:
           {
             echo "## Compared with the base"
             echo
-            python -m benchmarks compare --format markdown --output "${RESULTS}/compare.md" "${base}" "${current}" \
-              || echo "The comparison was refused (see the log)."
           } >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          python -m benchmarks compare --fail-on-regression --format markdown \
+            --output "${RESULTS}/compare.md" "${base}" "${current}" >> "$GITHUB_STEP_SUMMARY" || status=$?
+          # 1 with a written comparison is a regression: worth a look, but
+          # shared runners are too noisy to fail on one. Anything else,
+          # a crash included, is a real error.
+          if [ "${status}" -eq 1 ] && [ -s "${RESULTS}/compare.md" ]; then
+            echo "::warning::a benchmark regressed against the base; see the job summary"
+            printf '\n**Warning:** at least one benchmark regressed against the base.\n' >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${status}" -ne 0 ]; then
+            echo "::error::the comparison failed with status ${status}"
+            exit 1
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
