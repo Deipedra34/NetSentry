@@ -59,6 +59,8 @@ class PluginEventType:
     critical: bool
     auto_block: bool
     color: str
+    # the incident stage the plugin declared (src/incidents/stages.py)
+    stage: str = "other"
 
 
 _lock = threading.Lock()
@@ -84,6 +86,7 @@ def register(specs: Iterable[EventTypeSpec], critical: bool = False, auto_block:
             critical=critical,
             auto_block=auto_block,
             color=default_color(spec.event_type),
+            stage=spec.stage,
         )
         for spec in specs
     ]

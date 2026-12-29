@@ -14,6 +14,7 @@ import unicodedata
 from dataclasses import dataclass, replace
 from typing import Any, Dict, Optional
 
+from src.incidents.stages import DEFAULT_STAGE, STAGES
 from src.plugins.api import API_VERSION, SEVERITIES, PluginEvent, PluginInfo
 from src.plugins.loader import PluginLoadError
 
@@ -29,7 +30,7 @@ MAX_TYPE_LENGTH = 64
 MAX_DETAILS_LENGTH = 500
 EVENT_TYPE_PREFIX = "plugin_"
 _SHORT_TYPE_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
-_EVENT_TYPE_KEYS = {"label", "default_severity", "description"}
+_EVENT_TYPE_KEYS = {"label", "default_severity", "description", "stage"}
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,8 @@ class EventTypeSpec:
     label: str
     default_severity: str
     description: str
+    # the incident stage (src/incidents/stages.py); "other" when not declared
+    stage: str = DEFAULT_STAGE
 
 
 def namespaced_type(plugin: str, short: str) -> str:
@@ -126,6 +129,9 @@ def _declaration(plugin: str, short: Any, declaration: Any) -> EventTypeSpec:
         raise PluginLoadError(f"event type {short!r}: default_severity must be one of {list(SEVERITIES)}")
     if not isinstance(description, str):
         raise PluginLoadError(f"event type {short!r}: description must be a string")
+    stage = declaration.get("stage", DEFAULT_STAGE)
+    if not isinstance(stage, str) or stage not in STAGES:
+        raise PluginLoadError(f"event type {short!r}: stage must be one of {list(STAGES)}")
     return EventTypeSpec(
         plugin=plugin,
         short=short,
@@ -133,6 +139,7 @@ def _declaration(plugin: str, short: Any, declaration: Any) -> EventTypeSpec:
         label=clean_text(label, MAX_LABEL_LENGTH),
         default_severity=severity.lower(),
         description=clean_text(description, MAX_DESCRIPTION_LENGTH),
+        stage=stage,
     )
 
 
