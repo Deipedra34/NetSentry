@@ -75,3 +75,30 @@ incidents:
     TLS_ANOMALY: anomaly
     plugin_telnet_watch_telnet_attempt: credential_access
 ```
+
+## Score and severity
+
+The score, 0 to 100, sorts incidents by how much they deserve a look. It
+is a sum of parts, all shown on the incident's page:
+
+| Part | Points |
+|---|---|
+| Base: the most severe event type in it | low 10, medium 30, high 55, critical 75 |
+| Stages: each different stage after the first | 8, at most 24 |
+| Volume: 2 for each doubling of the number of events | at most 10 |
+| Threat intel: the source is flagged in the cached AbuseIPDB (confidence 50% or more) or VirusTotal (3 engines or more) results | 10 |
+| Progression: a victim of this incident went on to act itself | 10 |
+
+| Score | Severity |
+|---|---|
+| below 25 | low |
+| 25 to 49 | medium |
+| 50 to 74 | high |
+| 75 and up | critical |
+
+- The score never causes a threat intel lookup; it only reads results
+  that [threat intelligence](../README.md#threat-intelligence-lookups)
+  has already cached.
+- It never goes down as events arrive, so a sorted list doesn't jump
+  around. Only a rebuild computes it from scratch.
+- It is a rule of thumb, not a probability that something is an attack.
