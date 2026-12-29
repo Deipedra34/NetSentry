@@ -9,12 +9,13 @@ kept in memory is reloaded from the database if one ever fails.
 
 from __future__ import annotations
 
+import heapq
 import logging
 import sqlite3
 import threading
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from src.addresses import DEFAULT_AGGREGATE_PREFIX_LENGTH, canonical_or_raw
 from src.config import IncidentsConfig
@@ -67,6 +68,9 @@ class Correlator:
         self._lock = threading.Lock()
         # the open incidents by actor key; at most one per actor
         self._open: Dict[str, Incident] = {}
+        # (a last_seen it once had, actor key) per open incident, earliest
+        # first, so an idle check looks only at the ones that may be due
+        self._idle_queue: List[Tuple[datetime, str]] = []
         with self.database.transaction() as conn:
             self._load(conn)
 
@@ -77,18 +81,44 @@ class Correlator:
 
     def _load(self, conn: sqlite3.Connection) -> None:
         self._open = {incident.actor_key: incident for incident in store.open_incidents(conn)}
+        self._idle_queue = [(incident.last_seen, key) for key, incident in self._open.items()]
+        heapq.heapify(self._idle_queue)
 
     def process(self, event: Event) -> List[IncidentChange]:
         """Adds one committed event (it must have its id) to the incident it
         belongs to, and returns what changed."""
+        return self._run(lambda conn: self.process_in(conn, event))
+
+    def close_idle(self, now: datetime) -> List[IncidentChange]:
+        """Closes every incident idle for idle_close_seconds at now, which
+        the caller's clock provides."""
+        return self._run(lambda conn: self.close_idle_in(conn, _utc(now)))
+
+    def _run(self, action: Callable[[sqlite3.Connection], List[IncidentChange]]) -> List[IncidentChange]:
+        """action in one transaction; if it fails nothing of it is kept, in
+        the database or in memory."""
         with self._lock:
             try:
                 with self.database.transaction() as conn:
-                    return self.process_in(conn, event)
+                    return action(conn)
             except BaseException:
                 with self.database.transaction() as conn:
                     self._load(conn)
                 raise
+
+    def close_idle_in(self, conn: sqlite3.Connection, now: datetime) -> List[IncidentChange]:
+        """close_idle() inside the caller's transaction."""
+        changes: List[IncidentChange] = []
+        while self._idle_queue and self._idle_queue[0][0] + self._idle <= now:
+            _, key = heapq.heappop(self._idle_queue)
+            incident = self._open.get(key)
+            if incident is None:
+                continue
+            if incident.last_seen + self._idle <= now:
+                changes.append(self._close(conn, incident, now))
+            else:  # it had events since it was queued
+                heapq.heappush(self._idle_queue, (incident.last_seen, key))
+        return changes
 
     def process_in(self, conn: sqlite3.Connection, event: Event) -> List[IncidentChange]:
         """process() inside the caller's transaction (used by a rebuild)."""
@@ -97,7 +127,7 @@ class Correlator:
         when = _utc(event.timestamp)
         stage = self.stages.stage(event.event_type)
         key = actor_key(event.event_type, event.source_ip, event.details, self.prefix_length)
-        changes: List[IncidentChange] = []
+        changes = self.close_idle_in(conn, when)
         incident = self._joinable(conn, key, when)
         if incident is None:
             incident = self._new(conn, key, event.id, when, changes)
@@ -181,6 +211,8 @@ class Correlator:
             # a very late event, older than the actor's open incident: its
             # own incident is already over
             return self._close(conn, incident, incident.last_seen + self._idle)
+        if current is None:
+            heapq.heappush(self._idle_queue, (incident.last_seen, incident.actor_key))
         self._open[incident.actor_key] = incident
         escalated = not opened and severity_rank(incident.severity) > before
         return IncidentChange(OPENED if opened else UPDATED, incident, escalated)
