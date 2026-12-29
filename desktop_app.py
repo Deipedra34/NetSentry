@@ -36,9 +36,10 @@ import sys
 import threading
 from typing import List, Optional
 
-from src.config import load_config
+from src.config import check_incidents_config, load_config
 from src.database import Database
 from src.engine import DetectionEngine, build_detectors
+from src.incidents.service import IncidentService, build_incident_service
 from src.logging_config import setup_logging
 from src.sniffer import NetworkSniffer
 
@@ -114,6 +115,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     prune_block_records(database, config.block_management.audit_keep_days)
 
     sniffer: Optional[NetworkSniffer] = None
+    incidents: Optional[IncidentService] = None
+    for warning in check_incidents_config(config):
+        logger.warning(warning)
     if not args.web_only:
         try:
             detectors = build_detectors(config, enabled=None)
@@ -123,7 +127,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
 
         if detectors:
-            engine = DetectionEngine(database, detectors)
+            incidents = build_incident_service(database, config)
+            engine = DetectionEngine(database, detectors, incidents=incidents)
             sniffer = NetworkSniffer(interface=args.interface, packet_handler=engine.handle_packet)
 
             def _capture() -> None:
@@ -147,6 +152,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         block_manager=BlockManager(config, database),
         bind_host="127.0.0.1",
         live_stream_config=config.live_stream,
+        incidents_config=config.incidents,
     )
     port = _find_free_port(config.web.port)
 
@@ -169,6 +175,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if sniffer is not None:
         sniffer.stop()
+    if incidents is not None:
+        incidents.close()
     # the live stream reads the database: end it before closing that
     app.config["NETSENTRY_LIVE_STREAM"].shutdown()
     database.close()
