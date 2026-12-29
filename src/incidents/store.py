@@ -24,6 +24,8 @@ _COLUMNS = (
     "first_event_id", "first_seen", "last_seen", "closed_at", "progressed", "pivot_from", "overflow",
     "note", "fingerprint",
 )
+# what the analyst owns: the correlator never writes these to an existing row
+_ANALYST_COLUMNS = ("analyst_status", "note")
 # ?sort= value -> ORDER BY clause; never built from request text
 SORTS: Dict[str, str] = {
     "last_seen": "last_seen DESC, id DESC",
@@ -119,9 +121,12 @@ def insert_incident(conn: sqlite3.Connection, incident: Incident) -> Incident:
 
 
 def update_incident(conn: sqlite3.Connection, incident: Incident) -> None:
-    """Writes an existing incident's current state."""
-    assignments = ", ".join(f"{column} = ?" for column in _COLUMNS)
-    conn.execute(f"UPDATE incidents SET {assignments} WHERE id = ?", (*_values(incident), incident.id))
+    """Writes an existing incident's derived state. The analyst status and
+    note are left alone: an admin may have changed them since the caller
+    read the incident."""
+    state = {c: v for c, v in zip(_COLUMNS, _values(incident), strict=True) if c not in _ANALYST_COLUMNS}
+    assignments = ", ".join(f"{column} = ?" for column in state)
+    conn.execute(f"UPDATE incidents SET {assignments} WHERE id = ?", (*state.values(), incident.id))
 
 
 def attach_event(conn: sqlite3.Connection, incident_id: int, event_id: int, stage: str) -> bool:
@@ -150,7 +155,7 @@ def open_incidents(conn: sqlite3.Connection) -> List[Incident]:
 
 def latest_for_actor(conn: sqlite3.Connection, actor_key: str) -> Optional[Incident]:
     row = conn.execute(
-        "SELECT * FROM incidents WHERE actor_key = ? ORDER BY id DESC LIMIT 1", (actor_key,)
+        "SELECT * FROM incidents WHERE actor_key = ? ORDER BY last_seen DESC, id DESC LIMIT 1", (actor_key,)
     ).fetchone()
     return _row(row) if row else None
 

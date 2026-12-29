@@ -177,3 +177,23 @@ def test_summary_and_delete_all() -> None:
     with database.transaction() as conn:
         store.delete_all(conn)
     assert store.IncidentStore(database).list()[1] == 0
+
+
+def test_update_keeps_what_the_analyst_wrote_meanwhile() -> None:
+    database = Database(":memory:")
+    with database.transaction() as conn:
+        item = store.insert_incident(conn, incident())
+        store.set_analyst_status(conn, item.id, "resolved")
+        store.set_note(conn, item.id, "mine")
+        item.event_count = 2  # the correlator's copy still says "new"
+        store.update_incident(conn, item)
+        loaded = store.get_incident(conn, item.id)
+    assert (loaded.analyst_status, loaded.note, loaded.event_count) == ("resolved", "mine", 2)
+
+
+def test_latest_for_actor_goes_by_time_not_id() -> None:
+    database = Database(":memory:")
+    with database.transaction() as conn:
+        newest = store.insert_incident(conn, incident(last_seen=at(500)))
+        store.insert_incident(conn, incident(last_seen=at(5), first_event_id=2))
+        assert store.latest_for_actor(conn, "ip:192.0.2.1").id == newest.id
