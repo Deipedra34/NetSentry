@@ -897,7 +897,7 @@ def create_app(  # nosec B107
         # imported here: src/incidents/web.py uses this module's helpers
         from src.incidents.web import init_incidents
 
-        init_incidents(app, database)
+        init_incidents(app, database, auth_enabled, bind_host)
 
     # legacy Basic Auth, only when the session login isn't in use
     auth_required = bool(username and password) and not auth_enabled and not disable_auth

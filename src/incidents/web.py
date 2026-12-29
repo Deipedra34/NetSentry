@@ -3,19 +3,27 @@ src/web.py when incidents.enabled is on)."""
 
 from __future__ import annotations
 
+import logging
+import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from functools import wraps
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from flask import Flask, jsonify, request
+from flask import Flask, g, jsonify, request
 
-from src.auth import login_required
+from src.auth import CSRF_HEADER, admin_required, login_required
+from src.block_management import ACTOR_LOCAL
 from src.database import Database
 from src.incidents.actors import host_of
+from src.incidents.analyst import IncidentNotFound, set_status
 from src.incidents.models import ANALYST_STATUSES, SYSTEM_STATUSES, Incident
 from src.incidents.scoring import SEVERITIES
 from src.incidents.stages import STAGES
 from src.incidents.store import SORTS, IncidentFilter, IncidentStore
 from src.threat_intel import format_summary
+from src.web import LOCAL_CSRF_REFUSED, _is_local_request
+
+logger = logging.getLogger("netsentry.incidents")
 
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 100
@@ -24,6 +32,10 @@ MAX_ACTOR_LENGTH = 80
 # the largest id sqlite can store
 MAX_ID = 2**63 - 1
 NOT_FOUND = "There is no such incident."
+NETWORK_WRITE_REFUSED = (
+    "Changing incidents from the dashboard needs dashboard accounts when it can be reached over the "
+    "network: set auth.enabled: true and sign in as an admin (see README.md 'Incident Correlation')."
+)
 # parameter -> the values it may have
 _CHOICES: Dict[str, Tuple[str, ...]] = {
     "status": SYSTEM_STATUSES,
@@ -103,9 +115,52 @@ def _host(database: Database, incident: Incident) -> Optional[Dict[str, Any]]:
     }
 
 
-def init_incidents(app: Flask, database: Database) -> None:
-    """Registers the endpoints. Reading is for everyone signed in."""
+def init_incidents(app: Flask, database: Database, auth_enabled: bool = False, bind_host: Optional[str] = None) -> None:
+    """Registers the endpoints. Reading is for everyone signed in; the
+    analyst's changes follow the block management rules: the admin role
+    and the session's CSRF token with auth on, and with auth off only
+    local requests to a dashboard that only listens on localhost, with
+    this app's own token. There is no endpoint that deletes an incident."""
     incidents = IncidentStore(database)
+    local_csrf_token = app.config.setdefault("NETSENTRY_LOCAL_CSRF_TOKEN", secrets.token_urlsafe(32))
+
+    def write_refusal() -> Optional[str]:
+        """Why this request may not change incidents (None if it may). With
+        auth on, role and CSRF are enforced by admin_required and the
+        hook every POST goes through."""
+        return None if auth_enabled or _is_local_request(bind_host) else NETWORK_WRITE_REFUSED
+
+    def _actor() -> str:
+        user = g.get("current_user")
+        return user.username if auth_enabled and user is not None else ACTOR_LOCAL
+
+    def write_endpoint(view: Callable[..., Any]) -> Callable[..., Any]:
+        guarded = admin_required(view)
+
+        @wraps(view)
+        def wrapper(incident_id: int) -> Any:
+            refusal = write_refusal()
+            if refusal:
+                logger.warning("A change to incident %d from the network was refused (auth is off)", incident_id)
+                return jsonify({"error": refusal}), 403
+            if not auth_enabled and not secrets.compare_digest(
+                request.headers.get(CSRF_HEADER, "").encode(), local_csrf_token.encode()
+            ):
+                return jsonify({"error": LOCAL_CSRF_REFUSED}), 400
+            if incident_id > MAX_ID:
+                return jsonify({"error": NOT_FOUND}), 404
+            try:
+                return guarded(incident_id)
+            except IncidentNotFound:
+                return jsonify({"error": NOT_FOUND}), 404
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+
+        return wrapper
+
+    def _body() -> Dict[str, Any]:
+        body = request.get_json(silent=True)
+        return body if isinstance(body, dict) else {}
 
     @app.route("/api/incidents")
     @login_required
@@ -148,3 +203,9 @@ def init_incidents(app: Flask, database: Database) -> None:
         page, per_page = _page()
         events, total = incidents.events(incident_id, limit=per_page, offset=(page - 1) * per_page)
         return jsonify(_paged(events, total, page, per_page))
+
+    @app.route("/api/incidents/<int:incident_id>/status", methods=["POST"])
+    @write_endpoint
+    def api_incident_status(incident_id: int) -> Any:
+        """Sets the analyst status: JSON {"status"}."""
+        return jsonify(set_status(database, incident_id, str(_body().get("status") or ""), _actor()).to_dict())
