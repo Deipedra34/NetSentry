@@ -83,12 +83,19 @@ address never becomes part of a key.
 For each committed event, in event-id order:
 
 1. Look up the stage and the actor key.
-2. Find the actor's open incident. If its `last_seen` is within
-   `window_seconds` of the event's timestamp (either side: events can
-   arrive out of order, e.g. a late plugin on_tick), attach the event.
-3. Otherwise, if the actor's newest incident closed less than
-   `window_seconds` before the event, reopen it.
-4. Otherwise open a new incident.
+2. Close every incident that was already idle for `idle_close_seconds`
+   at the event's timestamp.
+3. Find the actor's incident: the open one, or else the newest closed
+   one. If the event is at most `window_seconds` after its `last_seen`
+   or before its `first_seen` (events can arrive out of order, e.g. from
+   a late plugin on_tick), attach the event, reopening a closed incident.
+4. Otherwise open a new incident. An actor has at most one open
+   incident, so an older one still open is closed first. An event older
+   than the actor's open incident gets its own incident, closed at once.
+
+The window is a gap between events, never counted from the moment an
+incident was closed: closing is noticed at different times live and in a
+rebuild, and must not change the result.
 
 `first_seen` and `last_seen` are the minimum and maximum event
 timestamps, so out-of-order events never move them backwards. An
@@ -109,8 +116,10 @@ of the earlier event is unknown.
 ## Bounds
 
 - At most `max_open_incidents` open incidents. When full, new actors go
-  to one overflow incident per stage and window (`overflow:<stage>`),
-  and a warning is logged at most once a minute. A spoofed flood
+  to one overflow incident per stage (`overflow:<stage>`), and a warning
+  is logged at most once a minute. An overflow incident covers one
+  `window_seconds` from its first event and no more, so a long flood
+  gives one per window instead of one that never ends. A spoofed flood
   therefore costs a handful of rows, not millions.
 - In memory, the correlator keeps only the open incidents' index
   (actor key → incident id, last seen) and the victims of recent events
@@ -136,8 +145,10 @@ recomputes it from scratch.
 Two independent statuses:
 
 - system status, `open` or `closed`: set by the correlator. An incident
-  idle for `idle_close_seconds` is closed; it may reopen within
-  `window_seconds` of closing.
+  idle for `idle_close_seconds` is closed. `closed_at` is the moment it
+  had been idle long enough, however late that was noticed. An event
+  that still fits the window (above) reopens it, which only happens when
+  `window_seconds` is longer than `idle_close_seconds`.
 - analyst status, `new`, `acknowledged`, `resolved` or `false_positive`:
   set only by an admin (dashboard, CLI) and audited in `incident_audit`.
 
