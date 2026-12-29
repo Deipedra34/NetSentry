@@ -264,6 +264,19 @@ def prune_closed(conn: sqlite3.Connection, before: datetime) -> int:
     return len(ids)
 
 
+def set_analyst_status(conn: sqlite3.Connection, incident_id: int, status: str) -> bool:
+    if status not in ANALYST_STATUSES:
+        raise ValueError(f"unknown analyst status {status!r}")
+    cursor = conn.execute("UPDATE incidents SET analyst_status = ? WHERE id = ?", (status, incident_id))
+    return cursor.rowcount == 1
+
+
+def set_note(conn: sqlite3.Connection, incident_id: int, note: str) -> bool:
+    """Stores an already cleaned note (models.clean_note())."""
+    cursor = conn.execute("UPDATE incidents SET note = ? WHERE id = ?", (note, incident_id))
+    return cursor.rowcount == 1
+
+
 def add_audit(conn: sqlite3.Connection, entry: IncidentAuditEntry) -> IncidentAuditEntry:
     cursor = conn.execute(
         "INSERT INTO incident_audit (timestamp, actor, action, target, details, result) VALUES (?, ?, ?, ?, ?, ?)",
@@ -285,6 +298,23 @@ def audit_for(conn: sqlite3.Connection, incident_id: int, limit: int = 100) -> L
         )
         for row in rows
     ]
+
+
+def summary_counts(conn: sqlite3.Connection) -> Dict[str, int]:
+    """Open incidents in all and per severity, for the summary cards."""
+    counts = {"open": 0, **{severity: 0 for severity in SEVERITIES}}
+    for row in conn.execute("SELECT severity, COUNT(*) FROM incidents WHERE status = 'open' GROUP BY severity"):
+        counts["open"] += row[1]
+        if row[0] in counts:
+            counts[row[0]] = row[1]
+    return counts
+
+
+def delete_all(conn: sqlite3.Connection) -> None:
+    """Removes every incident and link (a rebuild's first step). The audit
+    log is kept."""
+    conn.execute("DELETE FROM incident_events")
+    conn.execute("DELETE FROM incidents")
 
 
 class IncidentStore:
@@ -313,3 +343,11 @@ class IncidentStore:
     def pivots(self, incident_id: int) -> List[int]:
         with self.database.transaction() as conn:
             return pivots_into(conn, incident_id)
+
+    def audit(self, incident_id: int, limit: int = 100) -> List[IncidentAuditEntry]:
+        with self.database.transaction() as conn:
+            return audit_for(conn, incident_id, limit)
+
+    def summary(self) -> Dict[str, int]:
+        with self.database.transaction() as conn:
+            return summary_counts(conn)

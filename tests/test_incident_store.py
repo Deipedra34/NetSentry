@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from src.database import Database
 from src.incidents import store
 from src.incidents.scoring import Score
@@ -149,3 +151,29 @@ def test_latest_for_actor() -> None:
         second = store.insert_incident(conn, incident(first_event_id=2))
         assert store.latest_for_actor(conn, "ip:192.0.2.1").id == second.id
         assert store.latest_for_actor(conn, "ip:192.0.2.99") is None
+
+
+def test_analyst_status_note_and_audit() -> None:
+    database = Database(":memory:")
+    with database.transaction() as conn:
+        item = store.insert_incident(conn, incident())
+        assert store.set_analyst_status(conn, item.id, "acknowledged") is True
+        assert store.set_analyst_status(conn, 999, "resolved") is False
+        assert store.set_note(conn, item.id, "checked") is True
+        store.add_audit(conn, store.IncidentAuditEntry(at(1), "alice", "set_status", str(item.id), "a", "ok"))
+        store.add_audit(conn, store.IncidentAuditEntry(at(2), "alice", "set_note", str(item.id), "", "ok"))
+        loaded = store.get_incident(conn, item.id)
+    assert (loaded.analyst_status, loaded.note) == ("acknowledged", "checked")
+    entries = store.IncidentStore(database).audit(item.id)
+    assert [e.action for e in entries] == ["set_note", "set_status"]
+    assert entries[1].to_dict()["details"] == "a"
+    with pytest.raises(ValueError), database.transaction() as conn:
+        store.set_analyst_status(conn, item.id, "deleted")
+
+
+def test_summary_and_delete_all() -> None:
+    database = _filled()
+    assert store.IncidentStore(database).summary() == {"open": 2, "low": 1, "medium": 0, "high": 0, "critical": 1}
+    with database.transaction() as conn:
+        store.delete_all(conn)
+    assert store.IncidentStore(database).list()[1] == 0
