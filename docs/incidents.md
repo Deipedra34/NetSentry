@@ -233,3 +233,50 @@ Two requests change something, for admins only, with the
 
 Both answer with the changed incident. Nothing in the API deletes an
 incident.
+
+## Command line
+
+None of these starts a capture; each prints its result and exits with 0,
+or 1 on an error.
+
+```bash
+python main.py --list-incidents                          # most recent first
+python main.py --list-incidents --status open --severity high --limit 20
+python main.py --show-incident 12
+python main.py --set-incident-status 12 acknowledged
+python main.py --rebuild-incidents
+```
+
+`--limit` is at most 200 here (default 50). Changes made with
+`--set-incident-status` are in the audit log as user `cli`.
+
+## Rebuilding
+
+Incidents are computed from the stored events, so they can be computed
+again:
+
+```bash
+python main.py --rebuild-incidents
+```
+
+Do this after changing the settings or stages, or once after upgrading
+to give the events from before the upgrade their incidents (NetSentry
+doesn't do that by itself).
+
+- Stop NetSentry first. While another instance correlates into the
+  database, the command refuses to run. After a crash, wait two minutes
+  for its claim to expire.
+- It happens in one transaction: if it fails, the old incidents are still
+  there.
+- Incidents get new ids, so old links to them stop working. Analyst
+  status, note and audit log move to the new incident with the same
+  actor and first event. Where the new settings leave no such incident,
+  they are dropped.
+- Incidents older than `keep_days` are deleted again right away.
+
+## Several instances on one database
+
+Only one process correlates per database at a time; a second one logs
+that and runs without, taking over when the first one stops. A dashboard
+started with `--web-only` only shows incidents and lets admins change
+status and notes.
