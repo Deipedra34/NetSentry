@@ -36,7 +36,8 @@ import sys
 import threading
 from typing import List, Optional
 
-from src.config import check_incidents_config, load_config
+from src.assets.service import AssetService, build_asset_service
+from src.config import check_assets_config, check_incidents_config, load_config
 from src.database import Database
 from src.engine import DetectionEngine, build_detectors
 from src.incidents.service import IncidentService, build_incident_service
@@ -116,7 +117,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     sniffer: Optional[NetworkSniffer] = None
     incidents: Optional[IncidentService] = None
-    for warning in check_incidents_config(config):
+    assets: Optional[AssetService] = None
+    for warning in check_incidents_config(config) + check_assets_config(config):
         logger.warning(warning)
     if not args.web_only:
         try:
@@ -128,7 +130,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if detectors:
             incidents = build_incident_service(database, config)
-            engine = DetectionEngine(database, detectors, incidents=incidents)
+            assets = build_asset_service(database, config)
+            engine = DetectionEngine(database, detectors, incidents=incidents, assets=assets)
             sniffer = NetworkSniffer(interface=args.interface, packet_handler=engine.handle_packet)
 
             def _capture() -> None:
@@ -177,6 +180,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         sniffer.stop()
     if incidents is not None:
         incidents.close()
+    if assets is not None:
+        assets.close()
     # the live stream reads the database: end it before closing that
     app.config["NETSENTRY_LIVE_STREAM"].shutdown()
     database.close()

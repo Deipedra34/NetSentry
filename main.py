@@ -42,8 +42,9 @@ from getpass import getpass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.assets.service import build_asset_service
 from src.auto_block import AutoBlocker
-from src.config import Config, check_incidents_config, check_ipv6_config, load_config
+from src.config import Config, check_assets_config, check_incidents_config, check_ipv6_config, load_config
 from src.database import Database
 from src.engine import DETECTOR_NAMES, DetectionEngine, build_detectors
 from src.geoip import GeoIPLookup
@@ -707,7 +708,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return run_notify_test(config)
 
     logger.info("NetSentry starting up")
-    for warning in check_ipv6_config(config) + check_incidents_config(config):
+    for warning in check_ipv6_config(config) + check_incidents_config(config) + check_assets_config(config):
         logger.warning(warning)
 
     if config.auto_block.enabled:
@@ -793,6 +794,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         plugin_host = build_plugin_host(config)
     incidents = build_incident_service(database, config, notifier=notifier, siem=siem)
+    assets = build_asset_service(database, config)
     engine = DetectionEngine(
         database,
         detectors,
@@ -806,6 +808,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         siem=siem,
         plugin_host=plugin_host,
         incidents=incidents,
+        assets=assets,
     )
 
     if args.web:
@@ -844,6 +847,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if incidents is not None:
             # frees the lease, so a restart correlates right away
             incidents.close()
+        if assets is not None:
+            # writes what the last flush interval saw
+            assets.close()
         if siem is not None:
             siem.close()
         notifier.close()
