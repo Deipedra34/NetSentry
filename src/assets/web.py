@@ -11,13 +11,13 @@ from datetime import datetime, timezone
 from functools import wraps
 from typing import Any, Callable, Dict, Optional, Tuple
 
-from flask import Flask, Response, g, jsonify, request
+from flask import Flask, Response, g, jsonify, render_template, request
 
 from src.assets import admin, store
 from src.assets.export import write_csv
 from src.assets.models import ROLES, STATES, Asset
 from src.assets.store import SORTS, AssetFilter
-from src.auth import CSRF_HEADER, admin_required, login_required
+from src.auth import CSRF_HEADER, ROLE_ADMIN, admin_required, csrf_token, login_required
 from src.block_management import ACTOR_LOCAL
 from src.config import AssetsConfig
 from src.database import Database
@@ -35,6 +35,7 @@ NETWORK_WRITE_REFUSED = (
     "Changing devices from the dashboard needs dashboard accounts when it can be reached over the network: "
     "set auth.enabled: true and sign in as an admin (see README.md 'Device Discovery')."
 )
+ROLE_LABELS = {"gateway": "Gateway", "dhcp_server": "DHCP server", "dns_server": "DNS server"}
 # parameter -> the values it may have
 _CHOICES: Dict[str, Tuple[str, ...]] = {
     "state": STATES, "role": ROLES, "online": ("true", "false"), "sort": tuple(SORTS),
@@ -133,6 +134,31 @@ def init_assets(
                 return jsonify({"error": str(exc)}), 400
 
         return wrapper
+
+    def write_context() -> Dict[str, Any]:
+        """What a page needs to know about this user's rights: controls are
+        only there for those allowed to use them."""
+        user = g.get("current_user")
+        is_admin = not auth_enabled or (user is not None and user.role == ROLE_ADMIN)
+        refusal = write_refusal() if is_admin else None
+        can_write = is_admin and refusal is None
+        token = (csrf_token() if auth_enabled else local_csrf_token) if can_write else None
+        return {"can_write": can_write, "write_refusal": refusal, "page_csrf_token": token}
+
+    @app.route("/devices")
+    @login_required
+    def devices_page() -> Any:
+        """The device list. The page loads its rows from the API."""
+        return render_template(
+            "devices.html",
+            refresh_interval=app.config["NETSENTRY_REFRESH_INTERVAL"],
+            filters=[
+                ("state", "State", [(state, state.capitalize()) for state in STATES]),
+                ("online", "Online", [("true", "Online"), ("false", "Offline")]),
+                ("role", "Role", list(ROLE_LABELS.items())),
+            ],
+            **write_context(),
+        )
 
     def field(name: str) -> Any:
         """The one field of a JSON body; anything else in it is refused."""

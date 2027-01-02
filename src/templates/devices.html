@@ -1,0 +1,128 @@
+{% extends "auth_base.html" %}
+{% block title %}Devices &middot; NetSentry{% endblock %}
+{% block styles %}{% include "incident_styles.css.html" %}{% include "device_styles.css.html" %}{% endblock %}
+{% block header_right %}
+<div class="user-nav">
+  {% if current_user %}<span>{{ current_user.username }} &middot; {{ current_user.role }}</span>{% endif %}
+  <a class="button" href="/">Dashboard</a>
+</div>
+{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h2>Devices</h2>
+  <span class="muted" id="last-updated">loading&hellip;</span>
+</div>
+<div id="flash" class="message" hidden></div>
+{% if write_refusal %}<div class="message error">{{ write_refusal }}</div>{% endif %}
+<form class="filters" id="filters">
+  {% for name, label, values in filters %}
+  <select name="{{ name }}" aria-label="{{ label }}">
+    <option value="">{{ label }}: any</option>
+    {% for value, text in values %}<option value="{{ value }}">{{ text }}</option>{% endfor %}
+  </select>
+  {% endfor %}
+  <input type="text" name="vendor" maxlength="100" placeholder="Vendor" aria-label="Vendor">
+  <input type="text" name="interface" maxlength="100" placeholder="Interface, e.g. eth0" aria-label="Interface">
+  <input type="text" name="search" maxlength="100" placeholder="MAC, IP, name, label" aria-label="Search">
+  <select name="sort" aria-label="Sort by">
+    <option value="last_seen">Last seen first</option>
+    <option value="first_seen">Newest first</option>
+    <option value="state">Unknown first</option>
+    <option value="label">By label</option>
+    <option value="vendor">By vendor</option>
+    <option value="mac">By MAC address</option>
+  </select>
+  <button type="submit" class="button">Apply</button>
+  <a class="button" id="csv-link" href="/api/devices.csv">CSV</a>
+  {% if can_write %}<button type="button" class="button" id="approve-all">Approve all unknown</button>{% endif %}
+</form>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Device</th><th>Addresses</th><th>Name</th><th>OS hint</th><th>Roles</th><th>Services</th><th>State</th><th>First seen</th><th>Last seen</th></tr>
+    </thead>
+    <tbody id="devices-body"><tr><td colspan="9" class="empty">Loading&hellip;</td></tr></tbody>
+  </table>
+</div>
+<div class="pager" id="devices-pager"></div>
+<p class="muted">Only devices that sent something on the monitored segment are listed. An OS hint is a guess, and
+  &ldquo;approved&rdquo; is a note to yourself: a MAC address is easily copied.</p>
+<script>
+const PAGE = { csrfToken: {{ page_csrf_token|tojson }} };
+const REFRESH_MS = {{ refresh_interval|tojson }} * 1000;
+const SHOWN_ADDRESSES = 3;
+{% include "incident_script.js.html" %}
+{% include "device_script.js.html" %}
+let currentPage = 1;
+
+function deviceRow(device) {
+  const row = el("tr", null, device.state === "unknown" ? "unknown-device" : "");
+  const identity = el("td");
+  const link = el("a", device.label || device.mac, "incident-link");
+  link.href = "/devices/" + Number(device.id);
+  identity.append(onlineDot(device.online), link);
+  if (device.label) identity.append(el("div", device.mac, "muted mono"));
+  identity.append(el("div", `${vendorText(device)}, ${device.segment}`, "muted"));
+  const addresses = el("td", null, "mono");
+  for (const address of device.addresses.slice(0, SHOWN_ADDRESSES)) addresses.append(addressLine(address));
+  const more = device.addresses.length - SHOWN_ADDRESSES;
+  if (more > 0) addresses.append(el("div", `${more} more`, "muted"));
+  const roles = el("td");
+  for (const role of device.roles) roles.append(el("span", roleName(role), "badge"));
+  const state = el("td");
+  state.append(stateBadge(device.state));
+  if (device.stale) state.append(el("span", "stale", "badge"));
+  row.append(identity, addresses, el("td", device.hostname || "—"), el("td", osText(device)), roles,
+             el("td", device.service_count), state, el("td", formatTime(device.first_seen)),
+             el("td", formatTime(device.last_seen)));
+  return row;
+}
+
+function query() {
+  const values = new URLSearchParams();
+  for (const [name, value] of new FormData(document.getElementById("filters"))) if (value) values.set(name, value);
+  return values;
+}
+
+async function load(page) {
+  const values = query();
+  document.getElementById("csv-link").href = "/api/devices.csv?" + values;
+  values.set("page", page);
+  try {
+    const data = await api("/api/devices?" + values);
+    currentPage = data.page;
+    const body = document.getElementById("devices-body");
+    if (data.entries.length) body.replaceChildren(...data.entries.map(deviceRow));
+    else emptyRow(body, 9, "No devices match.");
+    pager("devices-pager", data, "Previous", "Next", load);
+    const counts = data.summary;
+    document.getElementById("last-updated").textContent =
+      `${counts.total} devices, ${counts.online} online, ${counts.unknown} unknown, updated ${new Date().toLocaleTimeString()}`;
+  } catch (error) {
+    showMessage(error.message, "error");
+  }
+}
+
+document.getElementById("filters").addEventListener("submit", (event) => {
+  event.preventDefault();
+  load(1);
+});
+document.getElementById("approve-all")?.addEventListener("click", async () => {
+  if (!window.confirm("Approve every unknown device, on all pages? Look through the list first.")) return;
+  try {
+    const result = await post("/api/devices/approve-all", {confirm: true});
+    showMessage(`${result.approved} device(s) approved.`, "success");
+    await load(1);
+  } catch (error) {
+    showMessage(error.message, "error");
+  }
+});
+// filters in the page's address (the dashboard's cards link with some)
+for (const [name, value] of new URLSearchParams(window.location.search)) {
+  const field = document.getElementById("filters").elements[name];
+  if (field) field.value = value;
+}
+load(1);
+setInterval(() => { if (!document.hidden) load(currentPage); }, Math.max(REFRESH_MS, 1000));
+</script>
+{% endblock %}

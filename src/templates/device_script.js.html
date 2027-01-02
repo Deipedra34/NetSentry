@@ -1,0 +1,38 @@
+{# helpers shared by devices.html and device.html, after incident_script.js.html #}
+const ROLE_NAMES = {gateway: "gateway", dhcp_server: "DHCP server", dns_server: "DNS server"};
+const roleName = (role) => (Object.hasOwn(ROLE_NAMES, role) ? ROLE_NAMES[role] : "other");
+
+function onlineDot(online) {
+  const dot = el("span", null, online ? "online-dot on" : "online-dot");
+  dot.title = online ? "online" : "offline";
+  dot.setAttribute("role", "img");
+  dot.setAttribute("aria-label", dot.title);
+  return dot;
+}
+
+function vendorText(device) {
+  return device.randomized ? "private address" : device.vendor || "unknown vendor";
+}
+
+function osText(device) {
+  return device.os_hint ? `${device.os_hint}? (${device.os_confidence} confidence)` : "—";
+}
+
+function stateBadge(state) {
+  const known = ["unknown", "approved", "ignored"].includes(state);
+  return el("span", state, "badge" + (known ? " state-" + state : ""));
+}
+
+function addressLine(address) {
+  const line = el("div", address.ip);
+  if (address.conflict) line.append(" ", el("span", "conflict", "badge high"));
+  return line;
+}
+
+function post(path, body) {
+  return api(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json", "X-CSRF-Token": PAGE.csrfToken},
+    body: JSON.stringify(body),
+  });
+}

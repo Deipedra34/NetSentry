@@ -1,0 +1,8 @@
+{# styles shared by devices.html and device.html, after incident_styles.css.html #}
+  .mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.82rem; }
+  .online-dot { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; margin-right: 0.45rem; background: var(--muted); opacity: 0.5; }
+  .online-dot.on { background: var(--accent); opacity: 1; }
+  tr.unknown-device td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+  tr.unknown-device { background: rgba(240,169,60,0.06); }
+  .badge.state-unknown { background: rgba(240,169,60,0.15); color: var(--warn); }
+  .badge.state-approved { background: rgba(79,209,197,0.12); color: var(--accent); }
