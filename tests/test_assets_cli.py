@@ -102,3 +102,17 @@ def test_approve_all(config: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().out == "1 device(s) approved.\n"
     assert [asset.state for asset in assets(config)] == ["approved", "approved", "ignored"]
     assert audit(config) == ["cli approve_all"]
+
+
+def test_export(config: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with Database(config.parent / "netsentry.db") as database:
+        admin.set_label(database, 2, "=1+1", "alice")
+    path = tmp_path / "devices.csv"
+    assert run(config, "--export-devices", str(path)) == 0
+    content = path.read_text(encoding="utf-8")
+    assert content.count(ALICE) == 1 and "'=1+1" in content and "3 device(s)" in capsys.readouterr().out
+    path.write_text("mine", encoding="utf-8")
+    assert run(config, "--export-devices", str(path)) == 1
+    assert path.read_text(encoding="utf-8") == "mine" and "already exists" in capsys.readouterr().err
+    assert run(config, "--export-devices", str(tmp_path / "no" / "x.csv")) == 1
+    assert "could not write" in capsys.readouterr().err

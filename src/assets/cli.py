@@ -9,6 +9,7 @@ import time
 from typing import List
 
 from src.assets import admin, store
+from src.assets.export import write_csv
 from src.assets.mac import normalize_mac
 from src.assets.models import APPROVED, STATES, Asset, iso
 from src.assets.store import AssetFilter
@@ -34,12 +35,16 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     commands.add_argument(
         "--approve-all-devices", action="store_true", help="Approve every unknown device. Look at the list first.",
     )
+    commands.add_argument(
+        "--export-devices", metavar="PATH", help="Write every device to a new CSV file; an existing one is kept.",
+    )
     group.add_argument("--state", choices=STATES, help="Only --list-devices in this state.")
 
 
 def wants_command(args: argparse.Namespace) -> bool:
     return bool(
-        args.list_devices or args.show_device or args.approve_device or args.approve_all_devices or args.state
+        args.list_devices or args.show_device or args.approve_device or args.approve_all_devices
+        or args.export_devices or args.state
     )
 
 
@@ -116,6 +121,21 @@ def _show(asset: Asset, database: Database) -> None:
             print(f"  Audit:     {when}  {entry.actor}  {entry.action}  {clean_text(entry.details, 200)}")
 
 
+def _export(path: str, database: Database) -> int:
+    with database.transaction() as conn:
+        assets = store.load_assets(conn)
+    try:
+        # "x": never overwrites, also if the file appears right now
+        with open(path, "x", encoding="utf-8", newline="") as output:
+            write_csv(assets, output)
+    except FileExistsError:
+        return _error(f"{path} already exists; choose another name.")
+    except OSError as exc:
+        return _error(f"could not write {path}: {exc.strerror or exc}.")
+    print(f"{len(assets)} device(s) written to {path}.")
+    return 0
+
+
 def run_command(args: argparse.Namespace, config: Config, database: Database) -> int:
     """Runs the requested command, prints its result and returns the exit
     code: 0 when it worked, 1 when it didn't."""
@@ -136,6 +156,8 @@ def run_command(args: argparse.Namespace, config: Config, database: Database) ->
             return 0
     except ValueError as exc:
         return _error(str(exc))
+    if args.export_devices:
+        return _export(args.export_devices, database)
     if args.approve_all_devices:
         print(f"{admin.approve_all(database, admin.ACTOR_CLI)} device(s) approved.")
         return 0
