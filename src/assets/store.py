@@ -106,3 +106,11 @@ def fill_details(conn: sqlite3.Connection, assets: List[Asset]) -> List[Asset]:
 def load_assets(conn: sqlite3.Connection) -> List[Asset]:
     """Every device with its addresses and services, oldest first."""
     return fill_details(conn, [asset_from_row(row) for row in conn.execute("SELECT * FROM assets ORDER BY id")])
+
+
+def start_segment(conn: sqlite3.Connection, segment: str, now: float) -> float:
+    """When the segment was first observed; now, if this is the first time.
+    Kept in the database, so that a restart doesn't begin learning again."""
+    conn.execute("INSERT OR IGNORE INTO asset_segments (segment, first_seen) VALUES (?, ?)", (segment, iso(now)))
+    row = conn.execute("SELECT first_seen FROM asset_segments WHERE segment = ?", (segment,)).fetchone()
+    return epoch(row[0])

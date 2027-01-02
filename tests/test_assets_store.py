@@ -94,3 +94,10 @@ def test_services_are_written_and_updated(database: Database) -> None:
         store.save_services(conn, asset.id, [service])
         assert store.load_assets(conn) == [asset]
     assert service.to_dict()["count"] == 9 and service.to_dict()["port"] == 443
+
+
+def test_the_start_of_a_segment_is_kept(database: Database) -> None:
+    with database.transaction() as conn:
+        assert store.start_segment(conn, "eth0", 1000.5) == 1000.5
+        assert store.start_segment(conn, "eth0", 9000.0) == 1000.5
+        assert store.start_segment(conn, "eth1", 9000.0) == 9000.0
