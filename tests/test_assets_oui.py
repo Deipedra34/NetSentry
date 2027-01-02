@@ -1,0 +1,59 @@
+"""The vendor lookup (src/assets/oui.py), with a tiny made-up registry."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from src.assets import oui
+from src.assets.oui import OuiError, parse_registry, read_registry
+
+HEADER = "Registry,Assignment,Organization Name,Organization Address"
+LARGE = f"""{HEADER}
+MA-L,0011AA,Example Large Inc,Somewhere
+MA-L,0011BB,"Example, Quoted Ltd",Somewhere
+"""
+
+
+def test_parse_registry() -> None:
+    entries = parse_registry(LARGE.splitlines())
+    assert entries == {"0011aa": "Example Large Inc", "0011bb": "Example, Quoted Ltd"}
+
+
+def test_malformed_rows_are_skipped() -> None:
+    rows = [HEADER, "MA-L,0011A,Too short,x", "MA-L,0011GG,Not hex,x", "MA-X,0011AA,Other registry,x", "MA-L",
+            "", "MA-L,0011CC,,No name", "MA-M,0011AA1,Medium,x"]
+    assert parse_registry(rows) == {"0011aa1": "Medium"}
+
+
+@pytest.mark.parametrize("text", ["", "<html>not found</html>", "a,b,c\n1,2,3"])
+def test_other_files_are_refused(text: str) -> None:
+    with pytest.raises(OuiError):
+        parse_registry(text.splitlines())
+
+
+def test_vendor_names_are_cleaned_and_capped() -> None:
+    entries = parse_registry([HEADER, "MA-L,0011AA,Evil\x1b[31m\tCo " + "x" * 200 + ",y"])
+    assert entries["0011aa"].startswith("Evil [31m Co x")
+    assert len(entries["0011aa"]) == oui.MAX_VENDOR_LENGTH
+
+
+def test_too_many_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(oui, "MAX_ENTRIES", 1)
+    with pytest.raises(OuiError, match="entries"):
+        parse_registry(LARGE.splitlines())
+
+
+def test_oversized_field_is_a_clean_error() -> None:
+    with pytest.raises(OuiError, match="not a CSV"):
+        parse_registry([HEADER, "MA-L,0011AA," + "x" * 200_000])
+
+
+def test_read_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "oui.csv"
+    path.write_text(LARGE, encoding="utf-8")
+    assert len(read_registry(path)) == 2
+    monkeypatch.setattr(oui, "MAX_FILE_BYTES", 10)
+    with pytest.raises(OuiError, match="larger"):
+        read_registry(path)
