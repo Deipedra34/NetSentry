@@ -2419,6 +2419,7 @@ left out, never sent as `null`.
 | `severity`, `severity_score` | NetSentry's level and its 0-100 score (see the mapping). |
 | `sensor` | `siem.hostname`, or this machine's hostname. |
 | `source_ip`, `source_port`, `source_mac` | Who triggered the event. Ports, MAC and protocol come from the packet that triggered it. DHCP starvation has no source IP, only a MAC. |
+| `source_vendor` | Only on `NEW_DEVICE` events: the vendor of the MAC address, when the IEEE data knows it. |
 | `destination_ip`, `destination_port` | The other end, when there is one. |
 | `protocol`, `interface` | E.g. `TCP`, and the capture interface. |
 | `details` | The human-readable details, including any GeoIP and threat intel text. |
@@ -2440,7 +2441,7 @@ same under `destination.*`, `network.transport`, `observer.name`/
 `observer.ingress.interface.name`, `ecs.version`, and `tags`. NetSentry's
 own extras are under `netsentry.*`: `schema_version`, `severity`,
 `threat_intel.source`/`destination`, `incident.*` (on incident
-summaries), `truncated`, and `test`.
+summaries), `source_vendor`, `truncated`, and `test`.
 
 **CEF.** The header is `CEF:0|NetSentry|NetSentry|<version>|<event type>|<event name>|<severity 0-10>|`.
 The extension uses:
@@ -2463,6 +2464,7 @@ The extension uses:
 | `cn3` (`destinationAbuseScore`) | Threat intel for the destination |
 | `flexNumber1` (`schemaVersion`) | The schema version |
 | `flexNumber2` (`incidentId`), `flexString1` (`incidentChange`) | On incident summaries: the incident and what happened to it |
+| `flexString2` (`sourceVendor`) | On `NEW_DEVICE` events: the vendor of the MAC address |
 | `msg` | The details text (always last) |
 
 **RFC 5424.** PRI from `facility` and the severity, the timestamp in UTC,

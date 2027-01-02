@@ -101,6 +101,7 @@ def to_ecs(record: Dict[str, Any], settings: FormatSettings) -> Dict[str, Any]:
                 key: record.get(f"incident_{key}")
                 for key in ("id", "change", "status", "actor", "score", "stages", "event_count", "first_seen")
             },
+            "source_vendor": record.get("source_vendor"),
             "truncated": record.get("truncated"),
             "test": record.get("test"),
         },

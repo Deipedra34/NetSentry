@@ -9,7 +9,7 @@ so the formats only have to escape for their own syntax.
 The fields, in order (see README.md "SIEM and Syslog Forwarding" for the
 reference): schema_version, timestamp, event_type, event_name, event_id,
 severity, severity_score, sensor, source_ip, source_port, source_mac,
-destination_ip, destination_port, protocol, interface, details,
+source_vendor, destination_ip, destination_port, protocol, interface, details,
 {source,destination}_{country,country_code,city,asn,as_org},
 {source,destination}_{abuse_score,abuse_reports,vt_malicious,vt_engines},
 and test (only on the synthetic --siem-test event).
@@ -207,7 +207,10 @@ def normalize_event(
     _put(record, "source_ip", source)
     if from_source and packet is not None:
         _put(record, "source_port", _port(packet.src_port))
-        _put(record, "source_mac", packet.src_mac)
+        _put(record, "source_mac", event.mac or packet.src_mac)
+    else:
+        _put(record, "source_mac", event.mac)
+    _put(record, "source_vendor", event.vendor)
     _put(record, "destination_ip", destination)
     if from_source and packet is not None and destination and _ip(packet.dst_ip) == destination:
         _put(record, "destination_port", _port(packet.dst_port))

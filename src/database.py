@@ -37,10 +37,14 @@ class Event:
     # in-memory only, so threat intel can look it up too; it isn't stored,
     # the details string already names it
     destination_ip: Optional[str] = None
-    # a plugin event's severity (src/plugins/), in-memory only like
-    # destination_ip; None for built-in events, whose level comes from
-    # EVENT_SEVERITY in src/notifications.py
+    # a plugin event's severity (src/plugins/) or a new device's, in-memory
+    # only like destination_ip; None for other built-in events, whose level
+    # comes from EVENT_SEVERITY in src/notifications.py
     severity: Optional[str] = None
+    # a new device's MAC address and vendor (src/assets/events.py) as fields
+    # of their own for the SIEM outputs; in-memory only, the details have both
+    mac: Optional[str] = None
+    vendor: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """for jsonify() basically, converts to plain dict"""

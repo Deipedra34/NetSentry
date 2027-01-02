@@ -33,6 +33,7 @@ def new_device_event(asset: Asset, now: float, severity: str, include_hostname: 
         details += f', calls itself "{asset.hostname}"'
     return Event(
         NEW_DEVICE, ip or NO_ADDRESS, details, timestamp=datetime.fromtimestamp(now, timezone.utc), severity=severity,
+        mac=asset.mac, vendor=asset.vendor,
     )
 
 
