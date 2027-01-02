@@ -147,7 +147,7 @@ class Inventory:
         device.asset.stale = False
         self._touch(device)
         if packet.dhcp_message_type is not None:
-            self._dhcp(segment, packet)
+            self._dhcp(segment, device, packet)
         if packet.icmp_type == ROUTER_ADVERTISEMENT and packet.protocol == "ICMPv6" and not device.asset.is_gateway:
             self._make_gateway(segment, device)
         ip = packet.src_ip
@@ -156,11 +156,22 @@ class Inventory:
             device.changed_ips.add(device.last.ip)
         elif ip is not None:
             self._bind_sender(segment, device, packet, ip)
+        if ip in device.asset.addresses:
+            self._note_server(device, packet)
         return device
 
-    def _dhcp(self, segment: Segment, packet: PacketInfo) -> None:
+    def _note_server(self, device: Device, packet: PacketInfo) -> None:
+        """What a packet from one of the device's own addresses says about
+        what it serves. Not one a gateway passes on: an answer from a DNS
+        server on the internet doesn't make the router one."""
+        if packet.dns_is_response and packet.src_port == 53:
+            device.asset.is_dns_server = True
+
+    def _dhcp(self, segment: Segment, device: Device, packet: PacketInfo) -> None:
         """Binds the address a server acknowledges to the client, if that
         is a device already seen: an ACK alone doesn't make one."""
+        if packet.src_port == 67 and packet.dhcp_message_type in ("OFFER", "ACK"):
+            device.asset.is_dhcp_server = True
         if packet.dhcp_message_type == "ACK" and packet.src_port == 67 and packet.dhcp_yiaddr is not None:
             client = segment.devices.get(device_mac(packet.dhcp_chaddr) or "")
             if client is not None:
