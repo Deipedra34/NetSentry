@@ -19,6 +19,15 @@ from datetime import datetime
 from typing import Any, Optional, Tuple
 
 
+@dataclass(frozen=True)
+class InterfaceInfo:
+    """One capture interface: its name, and the networks it is directly
+    attached to in CIDR notation (none when they can't be determined)."""
+
+    name: str
+    networks: Tuple[str, ...] = ()
+
+
 @dataclass
 class PacketInfo:
     """Just the fields the detectors actually need out of a packet.

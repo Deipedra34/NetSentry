@@ -7,6 +7,7 @@ don't need scapy actually working / root privileges just to run.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import socket
 import threading
@@ -15,7 +16,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from src import tls_parser
 from src.addresses import canonical
-from src.packet_info import PacketInfo
+from src.packet_info import InterfaceInfo, PacketInfo
 
 logger = logging.getLogger("netsentry.sniffer")
 
@@ -483,6 +484,50 @@ def local_network_addresses() -> Tuple[Set[str], Set[str]]:
     except OSError:
         logger.debug("Could not resolve this machine's hostname", exc_info=True)
     return {a for a in addresses if a}, {g for g in gateways if g}
+
+
+def interface_info(interface: Optional[str] = None) -> InterfaceInfo:
+    """The networks an interface is directly attached to, from the routing
+    tables Scapy has already read: every route out of it whose network
+    contains one of the interface's own addresses. Default, host and
+    loopback routes never count. interface None is the one Scapy captures
+    on by default. Never raises and never sends a packet; without usable
+    data the networks are empty."""
+    name = interface or "default"
+    networks: Set[str] = set()
+    try:
+        from scapy.all import conf
+
+        # Windows routes name the device, not the name given on the command line
+        names = {interface} if interface else set()
+        device = conf.ifaces.dev_from_name(interface) if interface in {i.name for i in conf.ifaces.values()} else (
+            None if interface else conf.iface
+        )
+        names |= {str(getattr(device, attribute, None) or "") for attribute in ("name", "network_name")} - {""}
+        if not interface:
+            name = str(getattr(device, "name", None) or device or name)
+            names.add(name)
+        for network, mask, _gateway, route_interface, address, _metric in conf.route.routes:
+            if str(route_interface) in names:
+                _add_network(networks, network, str(ipaddress.IPv4Address(mask)), [address])
+        for start, prefix, _gateway, route_interface, addresses, _metric in conf.route6.routes:
+            if str(route_interface) in names:
+                _add_network(networks, start, prefix, addresses)
+    except Exception:  # noqa: BLE001 - no scapy or no routing data: the networks are unknown
+        logger.debug("Could not read the networks of interface %r", interface, exc_info=True)
+    return InterfaceInfo(name, tuple(sorted(networks)))
+
+
+def _add_network(networks: Set[str], start: Union[int, str], length: Union[int, str], addresses: List[str]) -> None:
+    """Adds start/length when it is a real subnet and one of addresses, the
+    interface's own, lies in it."""
+    first = ipaddress.ip_address(start)
+    network = ipaddress.ip_network(f"{first}/{length}", strict=False)
+    if network.prefixlen in (0, network.max_prefixlen) or network.is_loopback or network.is_multicast:
+        return
+    own = (ipaddress.ip_address(address.split("%")[0]) for address in addresses)
+    if any(address.version == network.version and address in network for address in own):
+        networks.add(str(network))
 
 
 # what's captured by default: IPv4, IPv6 and ARP, or IPv4 and ARP only (the
