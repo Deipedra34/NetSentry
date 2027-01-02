@@ -1001,18 +1001,26 @@ def create_app(  # nosec B107
         params: limit (default 100, capped at 1000 so nobody accidentally
         nukes the browser with a huge response), event_type, source_ip.
         Each event also carries `threat_intel`: the latest cached
-        AbuseIPDB/VirusTotal lookup for its source IP, or null."""
+        AbuseIPDB/VirusTotal lookup for its source IP, or null, and
+        `device` if its source is a device of the inventory."""
         limit = min(request.args.get("limit", default=100, type=int) or 100, 1000)
         event_type = request.args.get("event_type") or None
         source_ip = request.args.get("source_ip") or None
 
         events = database.get_events(limit=limit, event_type=event_type, source_ip=source_ip)
         intel = database.get_threat_intel_for_ips([event.source_ip for event in events])
+        devices: List[Any] = [None] * len(events)
+        if assets_config.enabled:
+            from src.assets.context import devices_for_events
+
+            devices = devices_for_events(database, [(e.event_type, e.source_ip, e.details) for e in events])
         payload = []
-        for event in events:
+        for event, device in zip(events, devices, strict=True):
             item = event.to_dict()
             cached = intel.get(event.source_ip)
             item["threat_intel"] = cached.to_dict() if cached else None
+            if device is not None:
+                item["device"] = device
             payload.append(item)
         return jsonify(payload)
 

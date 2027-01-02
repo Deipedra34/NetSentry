@@ -455,6 +455,14 @@ function escapeAttr(str) {
   return escapeHtml(str).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+// the inventory's entry for an event's source, when there is one
+function formatDevice(device) {
+  if (!device) return "";
+  const name = device.label || (device.randomized ? "private address" : device.vendor) || device.mac;
+  return `<div><a class="muted" href="/devices/${Number(device.id)}">${escapeHtml(name)}</a>`
+    + ` <span class="muted">(${escapeHtml(device.state)})</span></div>`;
+}
+
 function formatThreatIntel(ti) {
   if (!ti) return '<span class="muted">&mdash;</span>';
   const parts = [];
@@ -499,7 +507,7 @@ async function refreshEvents() {
       body.innerHTML = events.map(ev => `
         <tr>
           <td>${escapeHtml(ev.timestamp)}</td>
-          <td class="ip" title="${escapeAttr(ev.source_ip)}">${escapeHtml(ev.source_ip)}</td>
+          <td class="ip" title="${escapeAttr(ev.source_ip)}">${escapeHtml(ev.source_ip)}${formatDevice(ev.device)}</td>
           <td><span class="badge ${escapeHtml(ev.event_type)}">${escapeHtml(ev.event_type)}</span></td>
           <td>${escapeHtml(ev.details)}</td>
           <td>${formatThreatIntel(ev.threat_intel)}</td>

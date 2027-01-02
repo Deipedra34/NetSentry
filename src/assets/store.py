@@ -245,3 +245,16 @@ def audit_for(conn: sqlite3.Connection, target: str, limit: int = 100) -> List[A
                    datetime.fromisoformat(row["timestamp"]), row["id"])
         for row in rows
     ]
+
+
+def find_devices(conn: sqlite3.Connection, by: str, values: List[str]) -> List[Tuple[str, Asset]]:
+    """(value, device) for every device with one of the "ip" or "mac"
+    addresses, the one that used it last at the end."""
+    marks = ", ".join("?" for _ in values)
+    query = (
+        f"SELECT a.*, a.mac AS value FROM assets a WHERE a.mac IN ({marks}) ORDER BY a.last_seen, a.id"
+        if by == "mac" else
+        "SELECT a.*, b.ip AS value FROM asset_addresses b JOIN assets a ON a.id = b.asset_id "
+        f"WHERE b.ip IN ({marks}) ORDER BY b.last_seen, a.id"
+    )
+    return [(row["value"], asset_from_row(row)) for row in conn.execute(query, values)]
