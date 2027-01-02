@@ -333,6 +333,52 @@ database inserts, SIEM forwarding and the live stream between 3.7.0 and
 this version, with correlation not connected: all 24 metrics were within
 5% (tolerance 10%), so nothing else became slower.
 
+## Device inventory (3.9.0)
+
+Measured on 2027-01-02 on the same machine, on battery in low power mode
+with other programs open, at the default scale (50,000 packets, 5,000
+hosts, 5 repetitions, a simulated rate of 2,000 packets/s). Compare these
+figures with each other, not with the 200,000-packet tables above.
+
+| What | Result | CV |
+|---|---:|---:|
+| Full pipeline on `benign_mix`, inventory off | 45,729 packets/s, 21.3 µs CPU per packet | 1.3% |
+| Full pipeline on `benign_mix`, inventory on | 30,776 packets/s, 32.0 µs CPU per packet | 0.6% |
+| Inventory alone, `benign_mix`, its database writes included | 9.3 µs CPU per packet | 0.5% |
+| Inventory alone, `many_hosts` | 5.7 µs CPU per packet | 0.8% |
+| Flood: every packet from a new MAC address, in memory | 76,659 packets/s | 0.7% |
+| Memory for 5,000 devices with one address each | 9.1 MB | 1.0% |
+
+- **About 11 µs per packet**, which takes a third off the throughput of
+  the detection pipeline. Measured against the whole path it is less:
+  parsing a frame took about 150 µs in the same session, so a sensor that
+  also parses, as every live one does, loses roughly 6%.
+- **This is a large segment.** About 5,000 devices are active at once, and
+  everyone that sent something is written at each flush. A profile of the
+  inventory alone put about two fifths of its time into those writes and
+  most of the rest into taking in packets, with no single hotspot worth a
+  change. Fewer devices or a longer `flush_interval_seconds` cost less.
+- **Floods stay bounded:** after 50,000 new addresses with room for 12,500
+  devices, it kept 12,500 devices and 10,000 refused addresses, its limits.
+- `assets.enabled: false` removes the inventory's own cost.
+
+Against 3.8.0, with the inventory not connected, in two pairs of shorter
+runs (20,000 packets, 4,000 parsed frames per profile):
+
+| Change of the median | First pair | Second pair |
+|---|---:|---:|
+| Full pipeline, `benign_mix`, packets/s | -13.3% | -4.4% |
+| Parsing, `benign_mix`, packets/s | -3.4% | -3.8% |
+| Parsing, `ipv6_mix`, packets/s | -7.9% | -3.5% |
+| Parsing, `dns_heavy`, packets/s | -10.0% | -3.6% |
+| Parsing, `tls_heavy`, packets/s | -1.9% | -4.6% |
+
+Parsing is a few percent slower, because it reads more fields of each
+packet (Ethernet source, VLAN, TTL, TCP options, DHCP options), also
+with the inventory off. The pipeline figure is less certain: two runs of
+the same code differed by 8% and 19%, more than the second pair's
+difference.
+
 ## Optimizations in 3.7.0
 
 `python -m benchmarks profile --quick` on the full pipeline showed two

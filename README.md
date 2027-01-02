@@ -3619,6 +3619,8 @@ Tuning, in order of effect:
 - [Incident correlation](#incident-correlation) costs about 0.7 ms per
   stored event (not per packet), a little more than storing it: it matters
   only with hundreds of events per second.
+- The [device inventory](#device-discovery) adds about 11 µs per packet with
+  5,000 active devices, against about 150 µs for parsing one.
 
 **More:** [docs/performance.md](docs/performance.md) has every table, the
 limits of these numbers and a safe recipe for measuring capture on your
