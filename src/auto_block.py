@@ -51,6 +51,10 @@ if TYPE_CHECKING:  # block_management imports this module
 
 logger = logging.getLogger("netsentry.auto_block")
 
+# never a reason to block, whatever min_severity says: a device nobody knows
+# yet has done nothing wrong, and a flood of made-up MACs names no source
+NEVER_BLOCK_TYPES = frozenset({"NEW_DEVICE", "MAC_FLOODING"})
+
 # ipv6.block_prefix never blocks a range wider than this (the same limit
 # manual blocks have, block_management.MIN_IPV6_PREFIX)
 MIN_BLOCK_PREFIX_LENGTH = 48
@@ -234,7 +238,7 @@ class AutoBlocker:
         enabled, the event is critical enough (min_severity), the IP isn't
         whitelisted or private/local, and it isn't already blocked. Never
         raises -- subprocess/db failures are logged as warnings."""
-        if not self.config.auto_block.enabled:
+        if not self.config.auto_block.enabled or event.event_type in NEVER_BLOCK_TYPES:
             return
         if not self._meets_min_severity(event.event_type, event.severity):
             return
