@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import logging
 from collections import deque
-from typing import Callable, Deque, Dict, List, Optional, Tuple
+from typing import Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from src.assets.mac import device_mac, is_randomized
-from src.assets.models import Asset
+from src.assets.models import Address, Asset
 from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
 from src.assets.oui import OuiTable
 from src.config import AssetsConfig
@@ -18,6 +18,9 @@ from src.packet_info import PacketInfo
 
 logger = logging.getLogger("netsentry.assets")
 
+# how an address was learned -> how much that is worth
+# (docs/assets-design.md "Bindings")
+RANKS: Dict[str, int] = {"traffic": 1, "ndp": 3, "arp": 3, "dhcp": 4}
 MAX_REFUSED = 10_000
 # the warning about refused devices is logged at most this often
 WARNING_SECONDS = 60.0
@@ -26,12 +29,16 @@ WARNING_SECONDS = 60.0
 class Device:
     """An Asset plus what only matters while it is in memory."""
 
-    __slots__ = ("asset", "changed")
+    __slots__ = ("asset", "changed", "last", "changed_ips")
 
     def __init__(self, asset: Asset) -> None:
         self.asset = asset
         # already in Inventory._changed
         self.changed = False
+        # the address of its latest packet: nearly always that of the next
+        self.last: Optional[Address] = None
+        # the addresses to write at the next flush
+        self.changed_ips: Set[str] = set()
 
 
 class Segment:
@@ -104,7 +111,37 @@ class Inventory:
         if now > device.asset.last_seen:
             device.asset.last_seen = now
         self._touch(device)
+        ip = packet.src_ip
+        if device.last is not None and device.last.ip == ip and not packet.is_arp:
+            device.last.last_seen = max(now, device.last.last_seen)
+            device.changed_ips.add(device.last.ip)
+        elif ip is not None:
+            self._bind_sender(segment, device, packet, ip)
         return device
+
+    def _bind_sender(self, segment: Segment, device: Device, packet: PacketInfo, ip: str) -> None:
+        """Binds the packet's source address to the device that sent it.
+        ARP is left out: its sender address is only a claim."""
+        if packet.is_arp:
+            return
+        device.last = self._bind(segment, device, ip, "traffic", packet.timestamp)
+
+    def _bind(self, segment: Segment, device: Device, ip: str, source: str, now: float) -> Optional[Address]:
+        """Binds ip to the device, or renews the binding; a better source
+        replaces a weaker one, never the other way round. None for an
+        address that isn't on this segment."""
+        addresses = device.asset.addresses
+        address = addresses.get(ip)
+        if address is None:
+            if not segment.networks.contains(ip):
+                return None
+            address = addresses[ip] = Address(ip, source, now, now)
+        elif RANKS[source] > RANKS[address.source]:
+            address.source = source
+        address.last_seen = max(now, address.last_seen)
+        device.changed_ips.add(ip)
+        self._touch(device)
+        return address
 
     def _touch(self, device: Device) -> None:
         if not device.changed:
