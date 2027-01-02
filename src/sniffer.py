@@ -310,7 +310,7 @@ def parse_packet(packet: Any) -> Optional[PacketInfo]:
     """
     from scapy.layers.inet import ICMP, IP, TCP, UDP
     from scapy.layers.inet6 import IPv6
-    from scapy.layers.l2 import ARP, Ether
+    from scapy.layers.l2 import ARP, Dot1Q, Ether
 
     if packet is None:
         return None
@@ -321,6 +321,9 @@ def parse_packet(packet: Any) -> Optional[PacketInfo]:
     if Ether in packet:
         info.src_mac = info.eth_src = packet[Ether].src
         info.dst_mac = packet[Ether].dst
+    if Dot1Q in packet:
+        # 0 only carries a priority, it names no VLAN
+        info.vlan_id = int(packet[Dot1Q].vlan) or None
 
     if ARP in packet:
         arp = packet[ARP]

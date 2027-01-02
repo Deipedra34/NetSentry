@@ -112,6 +112,9 @@ class PacketInfo:
     # Ethernet source address of the frame: unlike src_mac it is never the
     # address an ARP payload claims.
     eth_src: Optional[str] = None
+    # the 802.1Q VLAN id (1-4094) of a tagged frame; of the outer tag when
+    # there are two
+    vlan_id: Optional[int] = None
     # original Scapy packet object, if this PacketInfo came from a live
     # capture (sniffer.py sets it) -- None for hand-built test packets
     raw_packet: Optional[Any] = None

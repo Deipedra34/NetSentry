@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("scapy.all")
 
 from scapy.layers.inet import IP, UDP  # noqa: E402
-from scapy.layers.l2 import ARP, Ether  # noqa: E402
+from scapy.layers.l2 import ARP, Dot1Q, Ether  # noqa: E402
 
 from src.packet_info import PacketInfo  # noqa: E402
 from src.sniffer import decode_frame, parse_packet  # noqa: E402
@@ -40,3 +40,17 @@ def test_ethernet_source_of_an_ip_packet() -> None:
 def test_no_ethernet_header_no_source() -> None:
     info = parse_packet(IP(src="192.0.2.1", dst="192.0.2.2") / UDP())
     assert info is not None and info.eth_src is None
+
+
+def test_vlan_id() -> None:
+    ip = IP(src="192.0.2.1", dst="192.0.2.2") / UDP()
+    assert parse(Ether(src=MAC, dst=OTHER) / Dot1Q(vlan=20) / ip).vlan_id == 20
+    assert parse(Ether(src=MAC, dst=OTHER) / Dot1Q(vlan=20) / Dot1Q(vlan=30) / ip).vlan_id == 20
+    assert parse(Ether(src=MAC, dst=OTHER) / Dot1Q(vlan=0, prio=5) / ip).vlan_id is None
+    assert parse(Ether(src=MAC, dst=OTHER) / ip).vlan_id is None
+
+
+def test_tagged_frames_are_parsed_like_untagged_ones() -> None:
+    arp = ARP(hwsrc=MAC, psrc="192.0.2.1", pdst="192.0.2.2")
+    info = parse(Ether(src=MAC, dst=OTHER) / Dot1Q(vlan=20) / arp)
+    assert info.is_arp and info.vlan_id == 20 and info.eth_src == MAC
