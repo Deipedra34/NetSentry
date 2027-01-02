@@ -70,3 +70,18 @@ def test_a_failed_flush_is_repeated(database: Database, monkeypatch: pytest.Monk
     assert saved(database) == []
     assert lab.inventory.flush(database) == 2
     assert saved(database) == [lab.asset(ALICE), lab.asset(BOB)]
+
+
+def test_a_restart_continues_with_the_stored_devices(database: Database) -> None:
+    lab = Lab()
+    lab.see(packet(ALICE, "192.0.2.10"), packet(ALICE, "192.0.2.12"), packet(BOB, interface="eth1"))
+    lab.inventory.flush(database)
+    again = Lab(oui={"001122": "Example Inc"}, known=saved(database), max_ips_per_asset=2)
+    assert again.inventory.device_count == 2
+    again.see(packet(ALICE, "192.0.2.13", at=100), packet(BOB, "192.0.2.13", at=101))
+    again.inventory.flush(database)
+    alice, bob_elsewhere, bob = saved(database)
+    assert (alice.mac, alice.vendor) == (ALICE, "Example Inc") and len(alice.addresses) == 2
+    assert alice.addresses["192.0.2.13"].conflict and bob.addresses["192.0.2.13"].conflict
+    assert alice.first_seen == lab.asset(ALICE).first_seen and alice.last_seen > alice.first_seen
+    assert bob_elsewhere.segment == "eth1" and again.inventory.device_count == 3

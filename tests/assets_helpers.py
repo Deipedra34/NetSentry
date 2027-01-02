@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterable, Optional, Tuple
 
 from src.assets.inventory import Inventory
 from src.assets.models import Asset
@@ -41,13 +41,16 @@ def mac_number(number: int) -> str:
 class Lab:
     """An inventory with room to experiment; settings as in config.yaml."""
 
-    def __init__(self, oui: Optional[Dict[str, str]] = None, **settings: Any) -> None:
+    def __init__(
+        self, oui: Optional[Dict[str, str]] = None, known: Iterable[Asset] = (),
+        started: Optional[Dict[str, float]] = None, **settings: Any,
+    ) -> None:
         settings.setdefault("mac_flood", MacFloodConfig(max_new_macs=1000))
         self.settings = AssetsConfig(**settings)
-        self.started: Dict[str, float] = {}
+        self.started: Dict[str, float] = {} if started is None else started
         self.inventory = Inventory(
             self.settings, InterfaceNetworks(self.settings.local_networks, lookup),
-            lambda name, now: self.started.setdefault(name, now), OuiTable(oui),
+            lambda name, now: self.started.setdefault(name, now), OuiTable(oui), known,
         )
 
     def see(self, *packets: PacketInfo) -> None:

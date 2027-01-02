@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections import deque
-from typing import Callable, Deque, Dict, List, Optional, Set, Tuple
+from typing import Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
 from src.addresses import aggregation_prefix, parse_address
 from src.assets import store
@@ -76,7 +76,8 @@ class Segment:
 
 class Inventory:
     """The devices of every segment. segment_start(name, now) says when a
-    segment was first observed (src/assets/store.py start_segment)."""
+    segment was first observed (src/assets/store.py start_segment); known
+    are the devices of earlier runs."""
 
     def __init__(
         self,
@@ -84,6 +85,7 @@ class Inventory:
         networks: InterfaceNetworks,
         segment_start: Callable[[str, float], float],
         oui: Optional[OuiTable] = None,
+        known: Iterable[Asset] = (),
     ) -> None:
         self.settings = settings
         self._networks = networks
@@ -97,16 +99,32 @@ class Inventory:
         # how many different MACs were refused
         self.refused_count = 0
         self._warned: Optional[float] = None
+        # the devices of earlier runs, until their segment is seen again
+        self._stored: Dict[str, List[Asset]] = {}
+        for asset in known:
+            self._stored.setdefault(asset.segment, []).append(asset)
+            self.device_count += 1
 
     def _segment(self, packet: PacketInfo) -> Optional[Segment]:
         key = (packet.interface, packet.vlan_id)
         if key not in self._segments:
             interface, networks = self._networks.get(packet.interface)
             name = segment_name(interface, packet.vlan_id)
-            self._segments[key] = (
-                Segment(name, networks, self._segment_start(name, packet.timestamp)) if networks else None
-            )
+            segment = None
+            if networks:
+                segment = Segment(name, networks, self._segment_start(name, packet.timestamp))
+                for asset in self._stored.pop(name, ()):
+                    self._restore(segment, asset)
+            self._segments[key] = segment
         return self._segments[key]
+
+    def _restore(self, segment: Segment, asset: Asset) -> None:
+        device = segment.devices[asset.mac] = Device(asset)
+        # vendor data may have been added or updated since
+        asset.vendor = self._oui.lookup(asset.mac) or (None if asset.randomized else asset.vendor)
+        device.saved_ips = set(asset.addresses)
+        for ip in asset.addresses:
+            segment.owners.setdefault(ip, []).append(device)
 
     def observe(self, packet: PacketInfo) -> Optional[Device]:
         """Takes one packet in. Returns the device that sent it, None if it
