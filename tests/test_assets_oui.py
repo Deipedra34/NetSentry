@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from src.assets import oui
-from src.assets.oui import OuiError, parse_registry, read_registry
+from src.assets.oui import OuiError, OuiTable, parse_registry, read_registry
 
 HEADER = "Registry,Assignment,Organization Name,Organization Address"
 LARGE = f"""{HEADER}
@@ -57,3 +57,21 @@ def test_read_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(oui, "MAX_FILE_BYTES", 10)
     with pytest.raises(OuiError, match="larger"):
         read_registry(path)
+
+
+def test_longest_prefix_wins() -> None:
+    table = OuiTable({"0011aa": "Large", "0011aa1": "Medium", "0011aa123": "Small"})
+    assert len(table) == 3
+    assert table.lookup("00:11:aa:12:34:56") == "Small"
+    assert table.lookup("00:11:aa:13:00:00") == "Medium"
+    assert table.lookup("00:11:aa:20:00:00") == "Large"
+    assert table.lookup("00:11:bb:00:00:00") is None
+
+
+def test_randomized_macs_have_no_vendor() -> None:
+    # even if the made-up prefix happens to be in the table
+    assert OuiTable({"0211aa": "Someone"}).lookup("02:11:aa:00:00:01") is None
+
+
+def test_empty_table_knows_nothing() -> None:
+    assert OuiTable().lookup("00:11:aa:00:00:01") is None

@@ -6,8 +6,9 @@ from __future__ import annotations
 import csv
 import logging
 from pathlib import Path
-from typing import Dict, Iterable
+from typing import Dict, Iterable, Optional
 
+from src.assets.mac import is_randomized
 from src.block_management import printable
 
 logger = logging.getLogger("netsentry.assets")
@@ -58,3 +59,29 @@ def read_registry(path: Path) -> Dict[str, str]:
         raise OuiError(f"larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
     with path.open(encoding="utf-8", errors="replace", newline="") as handle:
         return parse_registry(handle)
+
+
+class OuiTable:
+    """Vendor by MAC prefix; the longest matching prefix wins, because the
+    registry sells parts of some large blocks to other organizations."""
+
+    def __init__(self, entries: Optional[Dict[str, str]] = None) -> None:
+        self._vendors: Dict[str, str] = dict(entries or {})
+
+    def __len__(self) -> int:
+        return len(self._vendors)
+
+    def add(self, entries: Dict[str, str]) -> None:
+        self._vendors.update(entries)
+
+    def lookup(self, mac: str) -> Optional[str]:
+        """The vendor of a normalized MAC, None when unknown. A randomized
+        MAC has none: its prefix was made up."""
+        if not self._vendors or is_randomized(mac):
+            return None
+        digits = mac.replace(":", "")
+        for length in sorted(REGISTRIES.values(), reverse=True):
+            vendor = self._vendors.get(digits[:length])
+            if vendor is not None:
+                return vendor
+        return None
