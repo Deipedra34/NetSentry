@@ -15,11 +15,16 @@ LEASE_SECONDS = 120
 
 
 class CorrelatorLease:
-    """One holder's claim on the correlator lease row. All times come from
-    the caller's clock."""
+    """One holder's claim on a lease row: the correlator's, or that of
+    another writer with a table of the same shape. All times come from the
+    caller's clock."""
 
-    def __init__(self, database: Database, seconds: int = LEASE_SECONDS) -> None:
+    def __init__(
+        self, database: Database, seconds: int = LEASE_SECONDS, name: str = LEASE_NAME, table: str = "incident_lease"
+    ) -> None:
         self.database = database
+        self.name = name
+        self._table = table
         self.duration = timedelta(seconds=seconds)
         # the random part tells apart two claims of one process (or of two
         # containers that both run as pid 1 under the same host name)
@@ -31,14 +36,14 @@ class CorrelatorLease:
         with self.database.transaction() as conn:
             # one statement, so two processes can't both see it free
             cursor = conn.execute(
-                "INSERT INTO incident_lease (name, holder, expires_at) VALUES (?, ?, ?) "
+                f"INSERT INTO {self._table} (name, holder, expires_at) VALUES (?, ?, ?) "
                 "ON CONFLICT (name) DO UPDATE SET holder = excluded.holder, expires_at = excluded.expires_at "
-                "WHERE incident_lease.holder = excluded.holder OR incident_lease.expires_at <= ?",
-                (LEASE_NAME, self.holder, (now + self.duration).isoformat(), now.isoformat()),
+                f"WHERE {self._table}.holder = excluded.holder OR {self._table}.expires_at <= ?",
+                (self.name, self.holder, (now + self.duration).isoformat(), now.isoformat()),
             )
             return cursor.rowcount == 1
 
     def release(self) -> None:
         """Gives the lease up, if held."""
         with self.database.transaction() as conn:
-            conn.execute("DELETE FROM incident_lease WHERE name = ? AND holder = ?", (LEASE_NAME, self.holder))
+            conn.execute(f"DELETE FROM {self._table} WHERE name = ? AND holder = ?", (self.name, self.holder))

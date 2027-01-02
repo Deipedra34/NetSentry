@@ -424,6 +424,13 @@ CREATE TABLE IF NOT EXISTS asset_segments (
     first_seen TEXT NOT NULL
 );
 
+-- which process may write the inventory (one at a time)
+CREATE TABLE IF NOT EXISTS asset_lease (
+    name TEXT PRIMARY KEY,
+    holder TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
 -- state, label and note changes, append-only
 CREATE TABLE IF NOT EXISTS asset_audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
