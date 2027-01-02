@@ -8,10 +8,9 @@ import sys
 import time
 from typing import List
 
-from src.assets import store
-from src.assets.admin import target
+from src.assets import admin, store
 from src.assets.mac import normalize_mac
-from src.assets.models import STATES, Asset, iso
+from src.assets.models import APPROVED, STATES, Asset, iso
 from src.assets.store import AssetFilter
 from src.config import Config
 from src.database import Database
@@ -29,11 +28,19 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     commands = group.add_mutually_exclusive_group()
     commands.add_argument("--list-devices", action="store_true", help="List devices, last seen first.")
     commands.add_argument("--show-device", metavar="MAC", help="Show everything known about a device.")
+    commands.add_argument(
+        "--approve-device", metavar="MAC", help="Approve a device, on every segment it was seen on.",
+    )
+    commands.add_argument(
+        "--approve-all-devices", action="store_true", help="Approve every unknown device. Look at the list first.",
+    )
     group.add_argument("--state", choices=STATES, help="Only --list-devices in this state.")
 
 
 def wants_command(args: argparse.Namespace) -> bool:
-    return bool(args.list_devices or args.show_device or args.state)
+    return bool(
+        args.list_devices or args.show_device or args.approve_device or args.approve_all_devices or args.state
+    )
 
 
 def _error(message: str) -> int:
@@ -104,7 +111,7 @@ def _show(asset: Asset, database: Database) -> None:
     for line in asset.note.splitlines():
         print(f"  Note:      {clean_text(line, 1000)}")
     with database.transaction() as conn:
-        for entry in store.audit_for(conn, target(asset)):
+        for entry in store.audit_for(conn, admin.target(asset)):
             when = _time(entry.timestamp.timestamp())
             print(f"  Audit:     {when}  {entry.actor}  {entry.action}  {clean_text(entry.details, 200)}")
 
@@ -121,6 +128,15 @@ def run_command(args: argparse.Namespace, config: Config, database: Database) ->
             for asset in _find(args.show_device, database):
                 _show(asset, database)
             return 0
+        if args.approve_device:
+            for asset in _find(args.approve_device, database):
+                assert asset.id is not None  # nosec B101 - it has a row
+                admin.set_state(database, asset.id, APPROVED, admin.ACTOR_CLI)
+                print(f"{admin.target(asset)} is approved.")
+            return 0
     except ValueError as exc:
         return _error(str(exc))
+    if args.approve_all_devices:
+        print(f"{admin.approve_all(database, admin.ACTOR_CLI)} device(s) approved.")
+        return 0
     return _list(args, config, database)

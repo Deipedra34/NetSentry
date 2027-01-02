@@ -82,3 +82,23 @@ def test_show(config: Path, capsys: pytest.CaptureFixture[str]) -> None:
 def test_errors(config: Path, args: List[str], message: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(config, *args) == 1
     assert message in capsys.readouterr().err
+
+
+def audit(config: Path) -> List[str]:
+    with Database(config.parent / "netsentry.db") as database, database.transaction() as conn:
+        return [f"{row[0]} {row[1]}" for row in conn.execute("SELECT actor, action FROM asset_audit")]
+
+
+def test_approve_one(config: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(config, "--approve-device", BOB) == 0
+    assert capsys.readouterr().out == f"{BOB} on eth0.20 is approved.\n"
+    assert [asset.state for asset in assets(config)] == ["approved", "unknown", "approved"]
+    assert assets(config)[2].approved_by == "cli" and audit(config) == ["cli approve"]
+    assert run(config, "--approve-device", "00:00:00:00:00:99") == 1
+
+
+def test_approve_all(config: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(config, "--approve-all-devices") == 0
+    assert capsys.readouterr().out == "1 device(s) approved.\n"
+    assert [asset.state for asset in assets(config)] == ["approved", "approved", "ignored"]
+    assert audit(config) == ["cli approve_all"]
