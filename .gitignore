@@ -72,6 +72,10 @@ netsentry.log
 !.env.example
 # dashboard session signing key (auth.secret_key_path)
 data/secret_key
+# the IEEE vendor registry (--update-oui); never part of the repository
+data/oui.csv
+data/mam.csv
+data/oui36.csv
 # the dashboard's self-signed TLS key and certificate (web.cert_file /
 # web.key_file): generated on first start, unique to each install
 certs/*.pem

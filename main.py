@@ -710,6 +710,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.notify_test:
         return run_notify_test(config)
 
+    if args.update_oui:
+        from src.assets.oui_update import run as update_oui
+
+        check_assets_config(config)
+        return update_oui(config.assets.oui_paths)
+
     logger.info("NetSentry starting up")
     for warning in check_ipv6_config(config) + check_incidents_config(config) + check_assets_config(config):
         logger.warning(warning)

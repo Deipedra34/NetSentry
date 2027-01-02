@@ -38,6 +38,10 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     commands.add_argument(
         "--export-devices", metavar="PATH", help="Write every device to a new CSV file; an existing one is kept.",
     )
+    commands.add_argument(
+        "--update-oui", action="store_true",
+        help="Download the IEEE vendor registry to assets.oui_paths. The only command here that uses the network.",
+    )
     group.add_argument("--state", choices=STATES, help="Only --list-devices in this state.")
 
 

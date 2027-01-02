@@ -26,6 +26,7 @@ siem/
 *.ndjson
 data/*.mmdb
 data/*.joblib
+data/*.csv
 data/plugins/
 
 # --- Plugins: never baked into the image; mount them read-only instead
