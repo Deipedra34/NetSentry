@@ -58,6 +58,7 @@ def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
         message_type: Optional[str] = None
         server_id: Optional[str] = None
         hostname: Optional[str] = None
+        vendor_class: Optional[str] = None
         for option in packet[DHCP].options:
             # garbled options come through as raw bytes instead of tuples
             if not isinstance(option, tuple) or len(option) < 2:
@@ -69,6 +70,8 @@ def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
                 server_id = str(value)
             elif name == "hostname":
                 hostname = _dhcp_text(value)
+            elif name == "vendor_class_id":
+                vendor_class = _dhcp_text(value)
         if message_type is None:
             logger.debug("Skipping DHCP packet without a message type option")
             return
@@ -81,6 +84,7 @@ def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
     info.dhcp_server_id = server_id
     info.dhcp_yiaddr = yiaddr
     info.dhcp_hostname = hostname
+    info.dhcp_vendor_class = vendor_class
 
 
 # Scapy's option names -> the short ones p0f and nmap also use

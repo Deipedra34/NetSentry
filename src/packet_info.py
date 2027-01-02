@@ -73,6 +73,8 @@ class PacketInfo:
     # option 12, what the client calls itself, as it was sent apart from
     # undecodable bytes: treat it as hostile text
     dhcp_hostname: Optional[str] = None
+    # option 60, the kind of DHCP client ("MSFT 5.0"); just as untrusted
+    dhcp_vendor_class: Optional[str] = None
     length: int = 0
     # the IP packet's length without Ethernet framing, when there is one --
     # see sniffer.py: the IPv4 total length field (header + payload), or for

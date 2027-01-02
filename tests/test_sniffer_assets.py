@@ -137,3 +137,8 @@ def test_every_truncation_of_a_dhcp_packet_is_survived() -> None:
     frame = bytes(dhcp("request", ("hostname", b"laptop"), ("vendor_class_id", b"MSFT 5.0")))
     for length in range(14, len(frame)):
         parse_packet(decode_frame(frame[:length], 1000.0))
+
+
+def test_dhcp_vendor_class() -> None:
+    assert parse(dhcp("request", ("vendor_class_id", b"MSFT 5.0"))).dhcp_vendor_class == "MSFT 5.0"
+    assert parse(dhcp("request")).dhcp_vendor_class is None
