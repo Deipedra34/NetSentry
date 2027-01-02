@@ -13,7 +13,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 from src.addresses import aggregation_prefix, parse_address
 from src.assets import store
 from src.assets.mac import device_mac, is_randomized
-from src.assets.models import APPROVED, LEARNING, Address, Asset
+from src.assets.models import APPROVED, LEARNING, Address, Asset, Service
 from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
 from src.assets.oui import OuiTable
 from src.config import AssetsConfig
@@ -39,7 +39,7 @@ WARNING_SECONDS = 60.0
 class Device:
     """An Asset plus what only matters while it is in memory."""
 
-    __slots__ = ("asset", "changed", "last", "changed_ips", "saved_ips", "remote")
+    __slots__ = ("asset", "changed", "last", "changed_ips", "saved_ips", "changed_services", "remote")
 
     def __init__(self, asset: Asset) -> None:
         self.asset = asset
@@ -51,6 +51,7 @@ class Device:
         self.changed_ips: Set[str] = set()
         # the addresses that have a row
         self.saved_ips: Set[str] = set()
+        self.changed_services: Set[Tuple[str, int]] = set()
         # remote sources behind this MAC -> when seen, oldest first
         self.remote: Dict[str, float] = {}
 
@@ -166,6 +167,22 @@ class Inventory:
         server on the internet doesn't make the router one."""
         if packet.dns_is_response and packet.src_port == 53:
             device.asset.is_dns_server = True
+        if packet.tcp_flags is not None and "S" in packet.tcp_flags and "A" in packet.tcp_flags:
+            self._count_service(device, packet)
+
+    def _count_service(self, device: Device, packet: PacketInfo) -> None:
+        """A SYN-ACK: the device accepted a connection on that port."""
+        if packet.src_port is None:
+            return
+        key = ("tcp", packet.src_port)
+        service = device.asset.services.get(key)
+        if service is None:
+            if len(device.asset.services) >= self.settings.max_services_per_asset:
+                return
+            service = device.asset.services[key] = Service("tcp", packet.src_port, packet.timestamp, packet.timestamp)
+        service.count += 1
+        service.last_seen = max(service.last_seen, packet.timestamp)
+        device.changed_services.add(key)
 
     def _dhcp(self, segment: Segment, device: Device, packet: PacketInfo) -> None:
         """Binds the address a server acknowledges to the client, if that
@@ -354,6 +371,7 @@ class Inventory:
         for device in flushed:
             device.changed = False
             device.changed_ips.clear()
+            device.changed_services.clear()
             device.saved_ips = set(device.asset.addresses)
         return len(flushed)
 
@@ -364,6 +382,7 @@ class Inventory:
         assert asset.id is not None  # nosec B101 - set by save_asset()
         addresses = [asset.addresses[ip] for ip in device.changed_ips]
         store.save_addresses(conn, asset.id, addresses, device.saved_ips - asset.addresses.keys())
+        store.save_services(conn, asset.id, [asset.services[key] for key in device.changed_services])
 
     def find(self, segment: str, mac: str) -> Optional[Asset]:
         """A device by segment name and MAC."""
