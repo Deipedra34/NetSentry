@@ -145,6 +145,7 @@ class PacketView:
     dhcpv6_server_id: Optional[str] = None
     eth_src: Optional[str] = None
     vlan_id: Optional[int] = None
+    ttl: Optional[int] = None
     interface: Optional[str] = None
 
     @property

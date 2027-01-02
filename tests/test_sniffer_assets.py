@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("scapy.all")
 
 from scapy.layers.inet import IP, UDP  # noqa: E402
+from scapy.layers.inet6 import IPv6  # noqa: E402
 from scapy.layers.l2 import ARP, Dot1Q, Ether  # noqa: E402
 
 from src.packet_info import PacketInfo  # noqa: E402
@@ -54,3 +55,9 @@ def test_tagged_frames_are_parsed_like_untagged_ones() -> None:
     arp = ARP(hwsrc=MAC, psrc="192.0.2.1", pdst="192.0.2.2")
     info = parse(Ether(src=MAC, dst=OTHER) / Dot1Q(vlan=20) / arp)
     assert info.is_arp and info.vlan_id == 20 and info.eth_src == MAC
+
+
+def test_ttl_of_both_ip_versions() -> None:
+    assert parse(Ether(src=MAC, dst=OTHER) / IP(dst="192.0.2.2", ttl=63) / UDP()).ttl == 63
+    assert parse(Ether(src=MAC, dst=OTHER) / IPv6(src="2001:db8::1", dst="2001:db8::2", hlim=255) / UDP()).ttl == 255
+    assert parse(Ether(src=MAC, dst=OTHER) / ARP()).ttl is None

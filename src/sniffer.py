@@ -248,7 +248,7 @@ def _parse_ipv6(packet: Any, info: PacketInfo) -> Optional[PacketInfo]:
         info.dst_ip = canonical(ip6.dst)
         info.ip_version = 6
         info.ip_length = payload_length + 40 if payload_length else None
-        info.hop_limit = int(ip6.hlim)
+        info.hop_limit = info.ttl = int(ip6.hlim)
         info.flow_label = int(ip6.fl)
 
         layer = ip6.payload
@@ -342,6 +342,7 @@ def parse_packet(packet: Any) -> Optional[PacketInfo]:
         info.dst_ip = ip.dst
         info.ip_length = ip.len or None
         info.ip_version = 4
+        info.ttl = int(ip.ttl)
 
         if TCP in packet:
             _parse_tcp(packet[TCP], info)
