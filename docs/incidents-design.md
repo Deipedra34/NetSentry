@@ -71,6 +71,9 @@ An incident belongs to one actor, identified by a key:
   RA, RA flood, rogue DHCPv6): the MAC address named in the event when
   there is one (`mac:aa:bb:cc:dd:ee:ff`), because the IP is often
   spoofed or absent for these.
+- A new device: its MAC address, for the same reason.
+- MAC flooding: the segment it happens on (`segment:eth0`), because the
+  MAC addresses are made up.
 - SYN and ICMP floods: the victim (`victim:198.51.100.1`), because their
   sources are commonly spoofed and one flood would otherwise open
   thousands of incidents. Without a victim the source's aggregation
@@ -82,8 +85,9 @@ That is done only for built-in types, whose text NetSentry writes itself
 (floods name their victim as `(target 198.51.100.1)`; events stored
 before that was added fall back to the source).
 
-Keys are built from parsed addresses only. Text that isn't a valid
-address never becomes part of a key.
+Keys are built from parsed addresses only, apart from the segment, which
+is the name of one of this machine's interfaces. Other text that isn't a
+valid address never becomes part of a key.
 
 ## Correlation
 

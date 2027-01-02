@@ -5,8 +5,8 @@ Everything here reads only what the events table stores -- event type,
 source IP and details -- so a rebuild from the database finds the same
 keys as the live correlator. Addresses are taken from details only for
 built-in event types, whose text NetSentry writes itself, and only when
-they parse as addresses; nothing else from details ever becomes part of
-a key.
+they parse as addresses; the only other text from details in a key is the
+name of a flooded segment.
 """
 
 from __future__ import annotations
@@ -33,7 +33,12 @@ LINK_LAYER_MACS: Dict[str, Tuple[Pattern[str], ...]] = {
     "ROGUE_RA": (re.compile(rf"\(MAC {_MAC}\)"),),
     "RA_FLOOD": (),
     "ROGUE_DHCPV6_SERVER": (re.compile(rf"MAC {_MAC}\)"),),
+    # anchored: what follows may hold a name the device chose
+    "NEW_DEVICE": (re.compile(rf"^New device: MAC {_MAC} on "),),
 }
+# a flood of made-up MACs has no MAC worth a key: the segment it happens on,
+# which is an interface name from this machine, not from a packet
+_FLOODED_SEGMENT = re.compile(r"^MAC flooding on (.{1,64}): \d+ new MAC addresses within ")
 # floods are keyed by their target: their sources are commonly spoofed
 FLOOD_TYPES = frozenset({"SYN_FLOOD", "ICMP_FLOOD"})
 # event types whose destination is a victim, which may be taken over and
@@ -99,6 +104,9 @@ def actor_key(
         mac = _mac(event_type, details)
         if mac is not None:
             return f"mac:{mac}"
+    if event_type == "MAC_FLOODING":
+        match = _FLOODED_SEGMENT.match(details)
+        return f"segment:{match.group(1)}" if match else UNKNOWN_ACTOR
     if event_type in FLOOD_TYPES:
         victim = destination(event_type, details)
         if victim is not None:
@@ -114,7 +122,10 @@ def host_of(key: str) -> Optional[str]:
 def describe(key: str) -> str:
     """A readable name for a key, for templates (escaped where shown)."""
     kind, _, value = key.partition(":")
-    names = {"ip": "host", "net": "network", "mac": "MAC", "victim": "flood target", "overflow": "overflow"}
+    names = {
+        "ip": "host", "net": "network", "mac": "MAC", "victim": "flood target", "segment": "segment",
+        "overflow": "overflow",
+    }
     if kind in names and value:
         return f"{names[kind]} {value}"
     return "unknown actor"

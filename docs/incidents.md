@@ -22,6 +22,8 @@ Every incident belongs to one *actor*:
 | From an IPv4 address | that address |
 | From a public IPv6 address | its /64 network (`ipv6.aggregate_prefix_length`), because one host easily uses many addresses in it |
 | DHCP, NDP and router advertisement attacks | the MAC address, when the event names one |
+| New devices | the MAC address |
+| MAC flooding | the network segment it happens on |
 | SYN and ICMP floods | the *target*, because a flood's sources are usually spoofed |
 
 An event joins its actor's incident when it is at most `window_seconds`
@@ -220,7 +222,7 @@ first) and the filters `status`,
 `analyst_status`, `severity`, `stage`, `actor`, `since` and `until` (ISO
 8601; without a time zone they are UTC). `actor` is a plain address or
 one of the keys the API returns, such as `net:2001:db8:1::/64`,
-`mac:02:00:00:00:00:01` or `victim:192.0.2.20`. An unknown value is a
+`mac:02:00:00:00:00:01`, `segment:eth0` or `victim:192.0.2.20`. An unknown value is a
 `400` that names the parameter.
 
 Two requests change something, for admins only, with the

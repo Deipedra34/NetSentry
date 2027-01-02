@@ -78,7 +78,7 @@ def _filters() -> IncidentFilter:
         actor = actor.strip()
         if len(actor) > MAX_ACTOR_LENGTH:
             raise BadParameter(f"actor must be at most {MAX_ACTOR_LENGTH} characters")
-        if ":" not in actor or not actor.startswith(("ip:", "net:", "mac:", "victim:", "overflow:")):
+        if ":" not in actor or not actor.startswith(("ip:", "net:", "mac:", "victim:", "segment:", "overflow:")):
             # a plain address, as a person would type it
             actor = f"ip:{actor}"
     return IncidentFilter(
