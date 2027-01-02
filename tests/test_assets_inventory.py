@@ -6,7 +6,8 @@ from typing import Optional
 
 import pytest
 
-from tests.assets_helpers import ALICE, BOB, PHONE, Lab, packet, times
+from src.config import MacFloodConfig
+from tests.assets_helpers import ALICE, BOB, PHONE, Lab, mac_number, packet, times
 
 
 def test_a_device_is_listed_with_first_and_last_seen() -> None:
@@ -49,3 +50,24 @@ def test_the_claimed_sender_of_an_arp_packet_is_not_a_device() -> None:
     lab = Lab()
     lab.see(packet(ALICE, "192.0.2.5", src_mac=BOB, is_arp=True, arp_op=2))
     assert lab.knows(ALICE) and not lab.knows(BOB)
+
+
+def test_only_so_many_new_devices_per_window_and_segment() -> None:
+    lab = Lab(mac_flood=MacFloodConfig(max_new_macs=5, window_seconds=60))
+    lab.see(*(packet(mac_number(n), at=n) for n in range(20)))
+    assert lab.inventory.device_count == 5
+    lab.see(packet(ALICE, interface="eth1", at=20))  # another segment has its own allowance
+    assert lab.knows(ALICE, "eth1")
+    lab.see(packet(mac_number(0), at=30), packet(mac_number(19), at=30))
+    assert lab.asset(mac_number(0)).last_seen > lab.asset(mac_number(1)).last_seen
+    assert not lab.knows(mac_number(19))
+    lab.see(packet(mac_number(19), at=61))  # refused, not banned
+    assert lab.knows(mac_number(19))
+
+
+def test_the_table_has_a_size_limit() -> None:
+    lab = Lab(max_assets=10)
+    lab.see(*(packet(mac_number(n), at=n * 100) for n in range(20)))
+    assert lab.inventory.device_count == 10
+    lab.see(packet(mac_number(3), at=5000))
+    assert times(lab.asset(mac_number(3))) == (300.0, 5000.0)

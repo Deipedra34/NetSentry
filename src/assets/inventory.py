@@ -5,7 +5,8 @@ calls and does the database work (src/assets/service.py)."""
 
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Optional, Tuple
+from collections import deque
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 from src.assets.mac import device_mac, is_randomized
 from src.assets.models import Asset
@@ -34,6 +35,8 @@ class Segment:
         self.networks = networks
         self.first_seen = first_seen
         self.devices: Dict[str, Device] = {}
+        # when the newest devices were added; no longer than max_new_macs
+        self.added: Deque[float] = deque()
 
 
 class Inventory:
@@ -79,6 +82,8 @@ class Inventory:
         now = packet.timestamp
         device = segment.devices.get(mac)
         if device is None:
+            if not self._admitted(segment, now):
+                return None
             device = self._add(segment, mac, now)
         if now > device.asset.last_seen:
             device.asset.last_seen = now
@@ -90,9 +95,19 @@ class Inventory:
             device.changed = True
             self._changed.append(device)
 
+    def _admitted(self, segment: Segment, now: float) -> bool:
+        """Whether there is room for one more device: in the table, and in
+        the segment's allowance of new ones per window. A device that is
+        refused gets another chance with its next packet."""
+        flood = self.settings.mac_flood
+        while segment.added and segment.added[0] <= now - flood.window_seconds:
+            segment.added.popleft()
+        return self.device_count < self.settings.max_assets and len(segment.added) < flood.max_new_macs
+
     def _add(self, segment: Segment, mac: str, now: float) -> Device:
         asset = Asset(segment.name, mac, now, now, randomized=is_randomized(mac), vendor=self._oui.lookup(mac))
         device = segment.devices[mac] = Device(asset)
+        segment.added.append(now)
         self.device_count += 1
         return device
 
