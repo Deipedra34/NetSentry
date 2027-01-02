@@ -48,7 +48,8 @@ networks come from, in this order:
 
 1. `assets.local_networks` in config.yaml, for every interface;
 2. the interface's own addresses and prefixes, read by the sniffer
-   module from Scapy's routing data and handed over as plain objects.
+   module from Scapy's routing data at startup and handed over as plain
+   objects. A link-local route alone doesn't count.
 
 If neither gives a network, the inventory is off for that interface and
 a warning says so. Private ranges are never assumed to be local.
@@ -77,7 +78,8 @@ only when the segment has a local network at all.
 ## Gateways and roles
 
 A device is a `gateway` if it sends Router Advertisements, or if its MAC
-was the source of packets from many different non-local addresses. It is a
+was the source of packets from at least 10 different non-local addresses
+within 300 seconds (for IPv6, different /64 networks). It is a
 `dhcp_server` if it sends DHCP OFFER or ACK messages, and a `dns_server`
 if it sends DNS responses from port 53. Roles are observations: once seen
 they stay.
@@ -91,9 +93,10 @@ counted, not stored, and a warning is logged at most once a minute.
 
 When the count of new MACs in the window goes over the limit, one
 `MAC_FLOODING` event is raised for the segment, then none until the
-cooldown (one window, at least a minute) is over. The refused MACs are
-counted with a bounded set, so the memory used doesn't depend on the size
-of the flood.
+cooldown (one window, at least a minute) is over. There is none while the
+segment is learning, when every device is new. The refused MACs are
+remembered, at most 10,000 of them, so that each is counted once and the
+memory used doesn't depend on the size of the flood.
 
 ## States
 
@@ -107,7 +110,9 @@ For the first `learning_hours` after the first observation on a segment,
 new devices are stored as `approved` with `approved_by` set to
 `learning`, and no event is raised. The start of learning is stored in
 the database, so a restart doesn't begin it again. Afterwards new devices
-are `unknown` and raise one `NEW_DEVICE` event each.
+are `unknown` and raise one `NEW_DEVICE` event each. The event waits up to
+10 seconds for an address that isn't link-local. That it was decided is
+stored with the device, so a restart doesn't raise it again.
 
 Only an admin or the command line changes a state. A device is online if
 it was seen within `online_threshold_minutes`, and stale if it wasn't
@@ -125,6 +130,10 @@ Type names follow the upper-case style of every other built-in type.
 whitelisted address, or for randomized MACs unless
 `alert_on_randomized_mac` is on.
 
+Incidents use each type's default level, not `new_device_severity`: the
+events table doesn't store an event's own severity, and a rebuild has to
+give the same score.
+
 ## Enrichment
 
 - **Vendor**: from IEEE registry CSV files the user provides, by longest
@@ -139,7 +148,7 @@ whitelisted address, or for randomized MACs unless
 
 ## Storage
 
-Five tables, added with `CREATE TABLE IF NOT EXISTS`; the events table is
+Six tables, added with `CREATE TABLE IF NOT EXISTS`; the events table is
 not changed:
 
 - `assets`: one row per device.
@@ -147,14 +156,19 @@ not changed:
 - `asset_services`: (device, protocol, port) with times and count.
 - `asset_audit`: append-only, the same shape as `block_audit`.
 - `asset_segments`: when learning started on each segment.
+- `asset_lease`: which process writes the inventory (below).
+
+The writer has no thread of its own: a packet that arrives after the
+flush interval has passed triggers the write, and so does shutdown.
 
 Unlike incidents, the inventory can't be rebuilt from the events table:
 an observation isn't an event.
 
 ## One writer
 
-The inventory writer takes a lease row, the pattern of the incident
-correlator, under its own name. A second process finds it held, logs it
+The inventory writer takes a lease like the incident correlator, with the
+same code but in a table of its own, so neither depends on the other. A
+second process finds it held, logs it
 and doesn't write. `--web-only` only reads. State, label and note changes
 are separate columns the writer never touches.
 
