@@ -23,6 +23,7 @@ logger = logging.getLogger("netsentry.assets")
 RANKS: Dict[str, int] = {"traffic": 1, "ndp": 3, "arp": 3, "dhcp": 4}
 # protocols whose packets say more than their source address
 _ANNOUNCING = frozenset({"ARP", "ICMPv6"})
+ROUTER_ADVERTISEMENT = 134  # ICMPv6 type
 MAX_REFUSED = 10_000
 # the warning about refused devices is logged at most this often
 WARNING_SECONDS = 60.0
@@ -117,6 +118,8 @@ class Inventory:
         self._touch(device)
         if packet.dhcp_message_type is not None:
             self._dhcp(segment, packet)
+        if packet.icmp_type == ROUTER_ADVERTISEMENT and packet.protocol == "ICMPv6" and not device.asset.is_gateway:
+            self._make_gateway(segment, device)
         ip = packet.src_ip
         if device.last is not None and device.last.ip == ip and packet.protocol not in _ANNOUNCING:
             device.last.last_seen = max(now, device.last.last_seen)
@@ -148,7 +151,20 @@ class Inventory:
                 announced, named = ip, packet.ndp_source_lladdr
             if device_mac(named) == device.asset.mac:
                 self._bind(segment, device, announced, "ndp", packet.timestamp)
+        if device.asset.is_gateway:
+            # a local address behind the gateway's MAC was routed or spoofed;
+            # the gateway's own addresses are known from ARP and NDP
+            return
         device.last = self._bind(segment, device, ip, "traffic", packet.timestamp)
+
+    def _make_gateway(self, segment: Segment, device: Device) -> None:
+        """Marks a gateway, and forgets what plain traffic had bound to it."""
+        device.asset.is_gateway = True
+        device.last = None
+        for address in list(device.asset.addresses.values()):
+            if address.source == "traffic":
+                self._unbind(segment, device, address.ip)
+        self._touch(device)
 
     def _bind(self, segment: Segment, device: Device, ip: str, source: str, now: float) -> Optional[Address]:
         """Binds ip to the device, or renews the binding; a better source
