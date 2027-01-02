@@ -108,6 +108,10 @@ class PacketInfo:
     # (the server's DUID as lower-case hex), when present
     dhcpv6_message_type: Optional[str] = None
     dhcpv6_server_id: Optional[str] = None
+    # For the device inventory (src/assets/), see sniffer.py. eth_src is the
+    # Ethernet source address of the frame: unlike src_mac it is never the
+    # address an ARP payload claims.
+    eth_src: Optional[str] = None
     # original Scapy packet object, if this PacketInfo came from a live
     # capture (sniffer.py sets it) -- None for hand-built test packets
     raw_packet: Optional[Any] = None

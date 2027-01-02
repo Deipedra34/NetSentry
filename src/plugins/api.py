@@ -143,6 +143,7 @@ class PacketView:
     ra_other: Optional[bool] = None
     dhcpv6_message_type: Optional[str] = None
     dhcpv6_server_id: Optional[str] = None
+    eth_src: Optional[str] = None
     interface: Optional[str] = None
 
     @property

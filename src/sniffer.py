@@ -319,7 +319,7 @@ def parse_packet(packet: Any) -> Optional[PacketInfo]:
     info = PacketInfo(timestamp=timestamp, length=len(packet), raw_packet=packet)
 
     if Ether in packet:
-        info.src_mac = packet[Ether].src
+        info.src_mac = info.eth_src = packet[Ether].src
         info.dst_mac = packet[Ether].dst
 
     if ARP in packet:
