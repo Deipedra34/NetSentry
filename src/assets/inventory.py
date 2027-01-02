@@ -15,6 +15,7 @@ from src.assets import store
 from src.assets.mac import device_mac, is_randomized
 from src.assets.models import APPROVED, LEARNING, Address, Asset, Service
 from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
+from src.assets.os_hints import LOW, MEDIUM, load_signatures, os_hint
 from src.assets.oui import OuiTable
 from src.config import AssetsConfig
 from src.database import Database
@@ -27,6 +28,8 @@ logger = logging.getLogger("netsentry.assets")
 RANKS: Dict[str, int] = {"traffic": 1, "ndp": 3, "arp": 3, "dhcp": 4}
 # protocols whose packets say more than their source address
 _ANNOUNCING = frozenset({"ARP", "ICMPv6"})
+# of OS hints, worst first
+CONFIDENCE = (None, LOW, MEDIUM)
 ROUTER_ADVERTISEMENT = 134  # ICMPv6 type
 # this many different remote sources within the window make a gateway
 GATEWAY_REMOTE_SOURCES = 10
@@ -92,6 +95,7 @@ class Inventory:
         self._networks = networks
         self._segment_start = segment_start
         self._oui = oui or OuiTable()
+        self._signatures = load_signatures() if settings.os_hints else []
         # None for a segment whose local networks are unknown
         self._segments: Dict[Tuple[Optional[str], Optional[int]], Optional[Segment]] = {}
         # the devices to write at the next flush
@@ -158,17 +162,30 @@ class Inventory:
         elif ip is not None:
             self._bind_sender(segment, device, packet, ip)
         if ip in device.asset.addresses:
-            self._note_server(device, packet)
+            self._note_own(device, packet)
         return device
 
-    def _note_server(self, device: Device, packet: PacketInfo) -> None:
+    def _note_own(self, device: Device, packet: PacketInfo) -> None:
         """What a packet from one of the device's own addresses says about
-        what it serves. Not one a gateway passes on: an answer from a DNS
+        what it serves, or what runs on it. Not one a gateway passes on: an answer from a DNS
         server on the internet doesn't make the router one."""
         if packet.dns_is_response and packet.src_port == 53:
             device.asset.is_dns_server = True
-        if packet.tcp_flags is not None and "S" in packet.tcp_flags and "A" in packet.tcp_flags:
-            self._count_service(device, packet)
+        if packet.tcp_flags is not None and "S" in packet.tcp_flags:
+            if "A" in packet.tcp_flags:
+                self._count_service(device, packet)
+            elif self.settings.os_hints:
+                self._guess_os(device.asset, packet)
+
+    def _guess_os(self, asset: Asset, packet: PacketInfo) -> None:
+        """Updates the hint from a SYN. A better guess isn't replaced by a
+        worse one: a virtual machine or a tool with its own TCP stack may
+        share the device's MAC."""
+        if packet.ttl is None or packet.tcp_window is None or packet.tcp_options is None:
+            return
+        hint = os_hint(self._signatures, packet.ttl, packet.tcp_window, packet.tcp_options)
+        if CONFIDENCE.index(hint.confidence) >= CONFIDENCE.index(asset.os_confidence):
+            asset.os_hint, asset.os_confidence, asset.os_signature = hint.name, hint.confidence, hint.raw
 
     def _count_service(self, device: Device, packet: PacketInfo) -> None:
         """A SYN-ACK: the device accepted a connection on that port."""

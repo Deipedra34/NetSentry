@@ -82,3 +82,32 @@ def test_services_are_flushed() -> None:
         lab.inventory.flush(database)
         with database.transaction() as conn:
             assert store.load_assets(conn) == [lab.asset(ALICE)]
+
+
+LINUX = {"ttl": 64, "tcp_options": ("mss", "sok", "ts", "nop", "ws")}
+
+
+def syn(mac: str, ip: str, window: int, **fields: Any) -> PacketInfo:
+    return packet(mac, ip, protocol="TCP", tcp_flags="S", tcp_window=window, **fields)
+
+
+def test_os_hint_keeps_the_best_guess() -> None:
+    lab = Lab()
+    lab.see(syn(ALICE, "192.0.2.10", 1024, ttl=255, tcp_options=("mss",)))
+    assert (lab.asset(ALICE).os_hint, lab.asset(ALICE).os_signature) == (None, "ttl=255 window=1024 options=mss")
+    lab.see(syn(ALICE, "192.0.2.10", 500, **LINUX))
+    assert (lab.asset(ALICE).os_hint, lab.asset(ALICE).os_confidence) == ("Linux or Android", "low")
+    lab.see(syn(ALICE, "192.0.2.10", 64240, **LINUX))
+    assert lab.asset(ALICE).os_confidence == "medium"
+    lab.see(syn(ALICE, "192.0.2.10", 1024, ttl=64, tcp_options=()))
+    assert (lab.asset(ALICE).os_hint, lab.asset(ALICE).os_confidence) == ("Linux or Android", "medium")
+
+
+def test_no_os_hint_from_others_or_when_turned_off() -> None:
+    lab = Lab()
+    lab.see(syn(ROUTER, "203.0.113.5", 64240, **LINUX), syn(ALICE, "192.0.2.10", 64240))
+    lab.see(syn_ack(BOB, "192.0.2.11", 22, tcp_window=64240, **LINUX))
+    assert [lab.asset(mac).os_signature for mac in (ROUTER, ALICE, BOB)] == [None, None, None]
+    off = Lab(os_hints=False)
+    off.see(syn(ALICE, "192.0.2.10", 64240, **LINUX))
+    assert off.asset(ALICE).os_signature is None
