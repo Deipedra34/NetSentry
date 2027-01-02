@@ -17,7 +17,7 @@ from scapy.layers.inet6 import IPv6  # noqa: E402
 from scapy.layers.l2 import ARP, Dot1Q, Ether  # noqa: E402
 
 from src.packet_info import PacketInfo  # noqa: E402
-from src.sniffer import _parse_syn, decode_frame, parse_packet  # noqa: E402
+from src.sniffer import _dhcp_text, _parse_syn, decode_frame, parse_packet  # noqa: E402
 
 MAC = "00:11:22:33:44:55"
 OTHER = "00:11:22:33:44:66"
@@ -120,3 +120,20 @@ def test_dhcp_address_given_to_the_client() -> None:
     assert info.dhcp_message_type == "ACK" and info.dhcp_chaddr == MAC
     assert info.dhcp_yiaddr == "192.0.2.9"
     assert parse(dhcp("nak")).dhcp_yiaddr is None
+
+
+def test_dhcp_hostname() -> None:
+    assert parse(dhcp("request", ("hostname", b"laptop"))).dhcp_hostname == "laptop"
+    assert parse(dhcp("request")).dhcp_hostname is None
+
+
+def test_dhcp_hostname_that_is_not_utf8_or_too_long() -> None:
+    assert parse(dhcp("request", ("hostname", b"lap\xfftop"))).dhcp_hostname == "lap\ufffdtop"
+    assert _dhcp_text(b"x" * 1000) == "x" * 255
+    assert _dhcp_text(b"") is None and _dhcp_text(7) is None
+
+
+def test_every_truncation_of_a_dhcp_packet_is_survived() -> None:
+    frame = bytes(dhcp("request", ("hostname", b"laptop"), ("vendor_class_id", b"MSFT 5.0")))
+    for length in range(14, len(frame)):
+        parse_packet(decode_frame(frame[:length], 1000.0))

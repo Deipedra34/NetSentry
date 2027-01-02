@@ -70,6 +70,9 @@ class PacketInfo:
     # the address the server gives the client ("your IP address" in the
     # BOOTP header), None when it is 0.0.0.0
     dhcp_yiaddr: Optional[str] = None
+    # option 12, what the client calls itself, as it was sent apart from
+    # undecodable bytes: treat it as hostile text
+    dhcp_hostname: Optional[str] = None
     length: int = 0
     # the IP packet's length without Ethernet framing, when there is one --
     # see sniffer.py: the IPv4 total length field (header + payload), or for

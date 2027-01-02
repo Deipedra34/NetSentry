@@ -20,6 +20,17 @@ from src.packet_info import PacketInfo
 logger = logging.getLogger("netsentry.sniffer")
 
 
+# a DHCP option holds at most 255 bytes
+MAX_DHCP_TEXT_BYTES = 255
+
+
+def _dhcp_text(value: Any) -> Optional[str]:
+    """A text option as a string, None when it is empty or not text."""
+    if isinstance(value, bytes):
+        value = value[:MAX_DHCP_TEXT_BYTES].decode("utf-8", "replace")
+    return value[:MAX_DHCP_TEXT_BYTES] or None if isinstance(value, str) else None
+
+
 def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
     """Fills info's dhcp_* fields from a BOOTP/DHCP packet (UDP 67/68).
 
@@ -46,6 +57,7 @@ def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
 
         message_type: Optional[str] = None
         server_id: Optional[str] = None
+        hostname: Optional[str] = None
         for option in packet[DHCP].options:
             # garbled options come through as raw bytes instead of tuples
             if not isinstance(option, tuple) or len(option) < 2:
@@ -55,6 +67,8 @@ def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
                 message_type = str(DHCPTypes.get(value, value)).upper()
             elif name == "server_id":
                 server_id = str(value)
+            elif name == "hostname":
+                hostname = _dhcp_text(value)
         if message_type is None:
             logger.debug("Skipping DHCP packet without a message type option")
             return
@@ -66,6 +80,7 @@ def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
     info.dhcp_chaddr = ":".join(f"{b:02x}" for b in chaddr[:hlen])
     info.dhcp_server_id = server_id
     info.dhcp_yiaddr = yiaddr
+    info.dhcp_hostname = hostname
 
 
 # Scapy's option names -> the short ones p0f and nmap also use
