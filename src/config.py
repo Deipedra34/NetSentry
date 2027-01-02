@@ -855,6 +855,52 @@ class IncidentsConfig:
 
 
 @dataclass
+class MacFloodConfig:
+    """MAC flood detection (assets.mac_flood). The same two limits also
+    decide how fast new devices are admitted to the inventory, whether or
+    not the event is enabled."""
+
+    enabled: bool = True
+    # new MAC addresses on one segment within window_seconds that are still
+    # normal; more raise an event and are not stored
+    max_new_macs: int = 30
+    window_seconds: int = 60
+
+
+@dataclass
+class AssetsConfig:
+    """The passive device inventory -- see src/assets/, docs/assets.md and
+    docs/assets-design.md. It never sends a packet. Unsafe values are
+    clamped by validate_assets() below."""
+
+    enabled: bool = True
+    # devices first seen this long after a segment's first observation are
+    # approved without an event; 0 = no learning
+    learning_hours: int = 24
+    alert_on_new_device: bool = True
+    # low, medium, high or critical
+    new_device_severity: str = "medium"
+    # phones change their randomized MAC often, so these are off by default
+    alert_on_randomized_mac: bool = False
+    # CIDR ranges on the monitored segment; empty = the interface's own
+    local_networks: List[str] = field(default_factory=list)
+    max_assets: int = 5000
+    max_ips_per_asset: int = 32
+    max_services_per_asset: int = 256
+    # changes are written to the database this often, in one transaction
+    flush_interval_seconds: int = 10
+    online_threshold_minutes: int = 15
+    stale_after_days: int = 90
+    mac_flood: MacFloodConfig = field(default_factory=MacFloodConfig)
+    # IEEE registry CSV files (--update-oui downloads them)
+    oui_paths: List[str] = field(default_factory=lambda: ["data/oui.csv"])
+    os_hints: bool = True
+    # device names often contain a person's name: opt-in, twice
+    collect_hostnames: bool = False
+    include_hostname_in_alerts: bool = False
+
+
+@dataclass
 class Config:
     """Top-level NetSentry configuration."""
 
@@ -895,6 +941,7 @@ class Config:
     siem: SiemConfig = field(default_factory=SiemConfig)
     plugins: PluginsConfig = field(default_factory=PluginsConfig)
     incidents: IncidentsConfig = field(default_factory=IncidentsConfig)
+    assets: AssetsConfig = field(default_factory=AssetsConfig)
 
 
 def _merge_dataclass(instance: Any, overrides: Dict[str, Any]) -> Any:
