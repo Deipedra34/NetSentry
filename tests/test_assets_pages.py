@@ -87,3 +87,11 @@ def test_the_detail_page(database: Database, tmp_path: Path) -> None:
 @pytest.mark.parametrize("path", ["/devices/99", "/devices/" + "9" * 30, "/devices/x"])
 def test_unknown_device_pages_are_404(database: Database, path: str) -> None:
     assert create_app(database).test_client().get(path).status_code == 404
+
+
+def test_the_dashboard_cards(database: Database) -> None:
+    page = create_app(database).test_client().get("/").text
+    assert 'href="/devices?state=unknown"' in page and "const DEVICES = true" in page
+    off = create_app(database, assets_config=AssetsConfig(enabled=False)).test_client().get("/").text
+    # links in the script are only made for known devices, and there are none
+    assert 'href="/devices?' not in off and 'href="/devices"' not in off and "const DEVICES = false" in off

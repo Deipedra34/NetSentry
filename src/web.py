@@ -969,10 +969,11 @@ def create_app(  # nosec B107
             refresh_interval=refresh_interval,
             block_management=block_manager.settings.enabled,
             incidents=incidents_config.enabled,
+            devices=assets_config.enabled,
             # the Live panel's settings and lookup tables (server data only)
             live_stream={"enabled": bool(live_settings.enabled), "row_cap": LIVE_ROW_CAP},
             event_types=list(EVENT_TYPES),
-            event_severity=EVENT_SEVERITY,
+            event_severity={**EVENT_SEVERITY, "NEW_DEVICE": assets_config.new_device_severity},
             severity_levels=list(SEVERITY_LEVELS),
             severity_colors={level: style.color for level, style in SEVERITY_STYLES.items()},
             plugin_types=_plugin_types(),

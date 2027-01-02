@@ -290,6 +290,11 @@
     <a class="card card-link" href="/incidents"><div class="label">Open Incidents</div><div class="value" id="incidents-open">&mdash;</div></a>
     <a class="card card-link" href="/incidents?status=open&amp;sort=score"><div class="label">High or Critical</div><div class="value" id="incidents-serious">&mdash;</div></a>
     {% endif %}
+    {% if devices %}
+    <a class="card card-link" href="/devices"><div class="label">Devices</div><div class="value" id="devices-total">&mdash;</div></a>
+    <a class="card card-link" href="/devices?online=true"><div class="label">Devices Online</div><div class="value" id="devices-online">&mdash;</div></a>
+    <a class="card card-link" href="/devices?state=unknown"><div class="label">Unknown Devices</div><div class="value" id="devices-unknown">&mdash;</div></a>
+    {% endif %}
   </section>
 
   <div class="charts-header">
@@ -690,6 +695,23 @@ async function refreshIncidents() {
   }
 }
 
+const DEVICES = {{ devices|tojson }};
+
+async function refreshDevices() {
+  if (!DEVICES) return;
+  try {
+    const res = await fetch("/api/devices/summary");
+    checkSignedIn(res);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const counts = await res.json();
+    for (const name of ["total", "online", "unknown"]) {
+      document.getElementById(`devices-${name}`).textContent = Number(counts[name]) || 0;
+    }
+  } catch (err) {
+    console.error("Failed to refresh device counts", err);
+  }
+}
+
 async function refreshCharts() {
   // if the CDN couldn't be reached the rest of the dashboard still works
   if (typeof Chart === "undefined") return;
@@ -782,6 +804,7 @@ async function disablePlugin(name) {
   }
   refreshPlugins();
   refreshIncidents();
+  refreshDevices();
 }
 
 async function refreshPlugins() {
