@@ -9,11 +9,11 @@ import pytest
 from src.assets.events import mac_flooding_event, new_device_event
 from src.assets.models import Address, Asset
 from src.assets.service import AssetService
-from src.config import AssetsConfig, Config
+from src.config import AssetsConfig, Config, MacFloodConfig
 from src.database import Database, Event
 from src.incidents.actors import actor_key, describe
 from src.packet_info import PacketInfo
-from tests.assets_helpers import ALICE, BOB, PHONE, START, lookup, packet
+from tests.assets_helpers import ALICE, BOB, PHONE, START, lookup, mac_number, packet
 
 
 def device(**fields: object) -> Asset:
@@ -140,3 +140,39 @@ def test_the_host_name_is_only_in_the_alert_when_asked(database: Database) -> No
             watch = Watch(own, collect_hostnames=True, include_hostname_in_alerts=include)
             watch.see(packet(ALICE, "192.0.2.10", **names))
             assert ('calls itself "tv"' in watch.events[0].details) is include
+
+
+def flood(at: float, count: int, first: int = 0, **fields: Any) -> List[PacketInfo]:
+    """count packets within a second, each from a MAC of its own."""
+    return [packet(mac_number(first + n), at=at + n / count, **fields) for n in range(count)]
+
+
+LIMITS = MacFloodConfig(max_new_macs=30, window_seconds=60)
+
+
+def test_a_mac_flood_is_one_event_per_segment_and_cooldown(database: Database) -> None:
+    watch = Watch(database, mac_flood=LIMITS, alert_on_new_device=False)
+    watch.see(*flood(0, 30))
+    assert watch.events == []
+    watch.see(*flood(2, 500, first=1000), *flood(3, 40, first=5000, interface="eth1"))
+    assert [(e.event_type, e.source_ip, e.details.split(" (")[0]) for e in watch.events] == [
+        ("MAC_FLOODING", "0.0.0.0", "MAC flooding on eth0: 31 new MAC addresses within 60 s"),
+        ("MAC_FLOODING", "0.0.0.0", "MAC flooding on eth1: 31 new MAC addresses within 60 s"),
+    ]
+    watch.see(*flood(50, 500, first=10_000))
+    assert len(watch.events) == 2
+    watch.see(*flood(63, 500, first=20_000))
+    assert len(watch.events) == 3
+
+
+def test_no_flood_event_while_learning_or_when_turned_off(database: Database) -> None:
+    learning = Watch(database, learning_hours=1, mac_flood=LIMITS)
+    learning.see(*flood(0, 500))
+    assert learning.events == []
+    with Database(":memory:") as other:
+        off = Watch(other, mac_flood=MacFloodConfig(enabled=False, max_new_macs=30), alert_on_new_device=False)
+        off.see(*flood(0, 500))
+        assert off.events == []
+        off.service.close()
+        with other.transaction() as conn:  # the limit on new devices holds all the same
+            assert conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0] == 30

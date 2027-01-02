@@ -12,6 +12,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
 from src.addresses import aggregation_prefix, parse_address
 from src.assets import store
+from src.assets.events import mac_flooding_event
 from src.assets.mac import device_mac, is_randomized
 from src.assets.models import APPROVED, LEARNING, UNKNOWN, Address, Asset, Service
 from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
@@ -19,7 +20,7 @@ from src.assets.os_hints import LOW, MEDIUM, load_signatures, os_hint
 from src.assets.oui import OuiTable
 from src.block_management import printable
 from src.config import AssetsConfig
-from src.database import Database
+from src.database import Database, Event
 from src.packet_info import PacketInfo
 
 logger = logging.getLogger("netsentry.assets")
@@ -39,6 +40,7 @@ GATEWAY_WINDOW_SECONDS = 300.0
 MAX_NAME_LENGTH = 64
 # how long the alert about a new device waits for its IP address
 ADDRESS_WAIT_SECONDS = 10.0
+MIN_FLOOD_COOLDOWN = 60.0
 MAX_REFUSED = 10_000
 # the warning about refused devices is logged at most this often
 WARNING_SECONDS = 60.0
@@ -86,6 +88,8 @@ class Segment:
         # MACs there was no room for, oldest first: only so that one is
         # counted once. At most MAX_REFUSED, however large the flood
         self.refused: Dict[str, None] = {}
+        # no MAC_FLOODING event before then
+        self.quiet_until = 0.0
         # when a MAC was first seen, added or refused; at most MAX_REFUSED
         self.new_macs: Deque[float] = deque(maxlen=MAX_REFUSED)
 
@@ -120,6 +124,7 @@ class Inventory:
         # an IP address to show
         self._pending: List[Tuple[Device, float]] = []
         self._next_check = 0.0
+        self._floods: List[Event] = []
         # the devices of earlier runs, until their segment is seen again
         self._stored: Dict[str, List[Asset]] = {}
         for asset in known:
@@ -367,6 +372,7 @@ class Inventory:
         segment.refused[mac] = None
         segment.new_macs.append(now)
         self.refused_count += 1
+        self._check_flood(segment, now)
         if self._warned is None or abs(now - self._warned) >= WARNING_SECONDS:
             self._warned = now
             logger.warning(
@@ -375,6 +381,25 @@ class Inventory:
                 "the inventory is full" if self.device_count >= self.settings.max_assets
                 else "too many new devices at once", self.refused_count,
             )
+
+    def _check_flood(self, segment: Segment, now: float) -> None:
+        """One event per segment and cooldown while more new MACs show up
+        than max_new_macs allows. Not while learning: the devices of a busy
+        network are all new in the first minute."""
+        flood = self.settings.mac_flood
+        if not flood.enabled or now < segment.quiet_until or self.learning(segment, now):
+            return
+        count = self.new_mac_count(segment, now)
+        if count > flood.max_new_macs:
+            segment.quiet_until = now + max(flood.window_seconds, MIN_FLOOD_COOLDOWN)
+            self._floods.append(mac_flooding_event(segment.name, count, flood.window_seconds, flood.max_new_macs, now))
+
+    def take_floods(self) -> List[Event]:
+        """The flood events since the last call."""
+        if not self._floods:
+            return self._floods
+        floods, self._floods = self._floods, []
+        return floods
 
     def new_mac_count(self, segment: Segment, now: float) -> int:
         """How many MACs were new within the flood window."""

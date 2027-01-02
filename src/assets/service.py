@@ -72,7 +72,7 @@ class AssetService:
             if self._inventory is None:
                 return []
             self._inventory.observe(packet)
-            events = [
+            events = self._inventory.take_floods() + [
                 new_device_event(
                     asset, packet.timestamp, self.settings.new_device_severity,
                     self.settings.include_hostname_in_alerts,
