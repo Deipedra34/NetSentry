@@ -917,7 +917,7 @@ def create_app(  # nosec B107
     if assets_config.enabled:
         from src.assets.web import init_assets
 
-        init_assets(app, database, assets_config)
+        init_assets(app, database, assets_config, auth_enabled, bind_host)
 
     # legacy Basic Auth, only when the session login isn't in use
     auth_required = bool(username and password) and not auth_enabled and not disable_auth

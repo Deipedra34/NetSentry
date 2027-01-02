@@ -3,18 +3,25 @@ src/web.py when assets.enabled is on)."""
 
 from __future__ import annotations
 
+import logging
+import secrets
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from functools import wraps
+from typing import Any, Callable, Dict, Optional, Tuple
 
-from flask import Flask, jsonify, request
+from flask import Flask, g, jsonify, request
 
 from src.assets import admin, store
 from src.assets.models import ROLES, STATES, Asset
 from src.assets.store import SORTS, AssetFilter
-from src.auth import login_required
+from src.auth import CSRF_HEADER, admin_required, login_required
+from src.block_management import ACTOR_LOCAL
 from src.config import AssetsConfig
 from src.database import Database
+from src.web import LOCAL_CSRF_REFUSED, _is_local_request
+
+logger = logging.getLogger("netsentry.assets")
 
 DEFAULT_PAGE_SIZE = 25
 MAX_PAGE_SIZE = 200
@@ -22,6 +29,10 @@ MAX_SEARCH_LENGTH = 100
 # the largest id sqlite can store
 MAX_ID = 2**63 - 1
 NOT_FOUND = "There is no such device."
+NETWORK_WRITE_REFUSED = (
+    "Changing devices from the dashboard needs dashboard accounts when it can be reached over the network: "
+    "set auth.enabled: true and sign in as an admin (see README.md 'Device Discovery')."
+)
 # parameter -> the values it may have
 _CHOICES: Dict[str, Tuple[str, ...]] = {
     "state": STATES, "role": ROLES, "online": ("true", "false"), "sort": tuple(SORTS),
@@ -77,8 +88,56 @@ def _page() -> Tuple[int, int]:
     return page, min(max(1, per_page), MAX_PAGE_SIZE)
 
 
-def init_assets(app: Flask, database: Database, settings: AssetsConfig) -> None:
-    """Registers the endpoints. Reading is for everyone signed in."""
+def init_assets(
+    app: Flask, database: Database, settings: AssetsConfig, auth_enabled: bool = False, bind_host: Optional[str] = None
+) -> None:
+    """Registers the endpoints. Reading is for everyone signed in. Changes
+    follow the block management rules: the admin role and the session's
+    CSRF token with auth on, and with auth off only local requests to a
+    dashboard that only listens on localhost, with this app's own token.
+    Nothing but state, label and note can be changed, and nothing deleted."""
+    local_csrf_token = app.config.setdefault("NETSENTRY_LOCAL_CSRF_TOKEN", secrets.token_urlsafe(32))
+
+    def write_refusal() -> Optional[str]:
+        """Why this request may not change devices (None if it may). With
+        auth on, role and CSRF are enforced by admin_required and the
+        hook every POST goes through."""
+        return None if auth_enabled or _is_local_request(bind_host) else NETWORK_WRITE_REFUSED
+
+    def actor() -> str:
+        user = g.get("current_user")
+        return user.username if auth_enabled and user is not None else ACTOR_LOCAL
+
+    def write_endpoint(view: Callable[..., Any]) -> Callable[..., Any]:
+        guarded = admin_required(view)
+
+        @wraps(view)
+        def wrapper(**arguments: int) -> Any:
+            refusal = write_refusal()
+            if refusal:
+                logger.warning("A change to the device inventory from the network was refused (auth is off)")
+                return jsonify({"error": refusal}), 403
+            if not auth_enabled and not secrets.compare_digest(
+                request.headers.get(CSRF_HEADER, "").encode(), local_csrf_token.encode()
+            ):
+                return jsonify({"error": LOCAL_CSRF_REFUSED}), 400
+            if arguments.get("asset_id", 0) > MAX_ID:
+                return jsonify({"error": NOT_FOUND}), 404
+            try:
+                return guarded(**arguments)
+            except admin.AssetNotFound:
+                return jsonify({"error": NOT_FOUND}), 404
+            except ValueError as exc:
+                return jsonify({"error": str(exc)}), 400
+
+        return wrapper
+
+    def field(name: str) -> Any:
+        """The one field of a JSON body; anything else in it is refused."""
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) != {name}:
+            raise ValueError(f"the request must be JSON with exactly one field, {name}")
+        return body[name]
 
     def online_since() -> float:
         return time.time() - settings.online_threshold_minutes * 60
@@ -133,3 +192,22 @@ def init_assets(app: Flask, database: Database, settings: AssetsConfig) -> None:
             "services": [asset.services[key].to_dict() for key in sorted(asset.services)],
             "audit": [item.to_dict() for item in audit],
         })
+
+    @app.route("/api/devices/<int:asset_id>/state", methods=["POST"])
+    @write_endpoint
+    def api_device_state(asset_id: int) -> Any:
+        """Approves ("approved"), ignores ("ignored") or takes either back
+        ("unknown"): JSON {"state"}."""
+        return jsonify(admin.set_state(database, asset_id, str(field("state")), actor()).to_dict())
+
+    @app.route("/api/devices/<int:asset_id>/label", methods=["POST"])
+    @write_endpoint
+    def api_device_label(asset_id: int) -> Any:
+        """Replaces the label: JSON {"label"}; empty clears it."""
+        return jsonify(admin.set_label(database, asset_id, field("label"), actor()).to_dict())
+
+    @app.route("/api/devices/<int:asset_id>/note", methods=["POST"])
+    @write_endpoint
+    def api_device_note(asset_id: int) -> Any:
+        """Replaces the note: JSON {"note"}; empty clears it."""
+        return jsonify(admin.set_note(database, asset_id, field("note"), actor()).to_dict())
