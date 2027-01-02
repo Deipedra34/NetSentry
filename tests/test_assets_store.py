@@ -7,7 +7,7 @@ from typing import Iterator
 import pytest
 
 from src.assets import store
-from src.assets.models import Address, Asset
+from src.assets.models import Address, Asset, Service
 from src.database import Database
 
 MAC = "00:11:22:33:44:55"
@@ -80,3 +80,17 @@ def test_recent_addresses_come_first() -> None:
     asset = full_asset()
     asset.addresses = {ip: Address(ip, "arp", 1.0, seen) for ip, seen in (("a", 1.0), ("b", 3.0), ("c", 2.0))}
     assert [address.ip for address in asset.recent_addresses()] == ["b", "c", "a"]
+
+
+def test_services_are_written_and_updated(database: Database) -> None:
+    asset = full_asset()
+    service = Service("tcp", 443, 1000.0, 1000.0, 1)
+    asset.services = {("tcp", 443): service, ("tcp", 22): Service("tcp", 22, 1100.0, 1100.0, 4)}
+    with database.transaction() as conn:
+        store.save_asset(conn, asset)
+        assert asset.id is not None
+        store.save_services(conn, asset.id, asset.services.values())
+        service.count, service.last_seen = 9, 1900.0
+        store.save_services(conn, asset.id, [service])
+        assert store.load_assets(conn) == [asset]
+    assert service.to_dict()["count"] == 9 and service.to_dict()["port"] == 443

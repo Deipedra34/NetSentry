@@ -6,7 +6,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from src.assets.models import Address, Asset, epoch, iso
+from src.assets.models import Address, Asset, Service, epoch, iso
 
 # what the inventory observes; the writer touches nothing else of a row
 # that exists, so it can't undo what a person just changed
@@ -77,17 +77,32 @@ def _address(row: sqlite3.Row) -> Address:
     return Address(row["ip"], row["source"], epoch(row["first_seen"]), epoch(row["last_seen"]), bool(row["conflict"]))
 
 
+def save_services(conn: sqlite3.Connection, asset_id: int, services: Iterable[Service]) -> None:
+    conn.executemany(
+        "INSERT INTO asset_services (asset_id, protocol, port, first_seen, last_seen, count) VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (asset_id, protocol, port) DO UPDATE SET last_seen = excluded.last_seen, count = excluded.count",
+        [(asset_id, s.protocol, s.port, iso(s.first_seen), iso(s.last_seen), s.count) for s in services],
+    )
+
+
+def _service(row: sqlite3.Row) -> Service:
+    return Service(row["protocol"], row["port"], epoch(row["first_seen"]), epoch(row["last_seen"]), row["count"])
+
+
 def fill_details(conn: sqlite3.Connection, assets: List[Asset]) -> List[Asset]:
-    """Adds their addresses to devices read from the database."""
+    """Adds their addresses and services to devices read from the database."""
     by_id: Dict[Any, Asset] = {asset.id: asset for asset in assets}
     # one query for the page of a list, one for everything at start
     where, ids = ("", []) if len(assets) > 500 else (f" WHERE asset_id IN ({', '.join('?' for _ in by_id)})", [*by_id])
     for row in conn.execute(f"SELECT * FROM asset_addresses{where}", ids):
         if row["asset_id"] in by_id:
             by_id[row["asset_id"]].addresses[row["ip"]] = _address(row)
+    for row in conn.execute(f"SELECT * FROM asset_services{where}", ids):
+        if row["asset_id"] in by_id:
+            by_id[row["asset_id"]].services[(row["protocol"], row["port"])] = _service(row)
     return assets
 
 
 def load_assets(conn: sqlite3.Connection) -> List[Asset]:
-    """Every device with its addresses, oldest first."""
+    """Every device with its addresses and services, oldest first."""
     return fill_details(conn, [asset_from_row(row) for row in conn.execute("SELECT * FROM assets ORDER BY id")])
