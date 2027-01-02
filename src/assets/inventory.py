@@ -159,6 +159,8 @@ class Inventory:
         if address is None:
             if not segment.networks.contains(ip):
                 return None
+            if len(addresses) >= self.settings.max_ips_per_asset:
+                self._unbind(segment, device, min(addresses.values(), key=lambda a: a.last_seen).ip)
             address = addresses[ip] = Address(ip, source, now, now)
             owners = segment.owners.setdefault(ip, [])
             owners.append(device)
@@ -171,6 +173,19 @@ class Inventory:
         device.changed_ips.add(ip)
         self._touch(device)
         return address
+
+    def _unbind(self, segment: Segment, device: Device, ip: str) -> None:
+        del device.asset.addresses[ip]
+        device.changed_ips.discard(ip)
+        if device.last is not None and device.last.ip == ip:
+            device.last = None
+        owners = segment.owners[ip]
+        owners.remove(device)
+        if owners:
+            self._mark_conflict(ip, owners)
+        else:
+            del segment.owners[ip]
+        self._touch(device)
 
     def _mark_conflict(self, ip: str, owners: List[Device]) -> None:
         for owner in owners:

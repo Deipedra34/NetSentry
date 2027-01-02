@@ -114,3 +114,19 @@ def test_the_same_address_on_two_segments_is_no_conflict() -> None:
     lab = Lab()
     lab.see(packet(ALICE, "192.0.2.10"), packet(BOB, "192.0.2.10", interface="eth1"))
     assert not lab.asset(ALICE).addresses["192.0.2.10"].conflict
+
+
+def test_only_the_most_recent_addresses_are_kept() -> None:
+    lab = Lab(max_ips_per_asset=3)
+    # IPv6 privacy addresses: a new one every day
+    lab.see(*(packet(ALICE, f"2001:db8:1::{n:x}", at=n) for n in range(1, 50)))
+    assert sorted(lab.bindings(ALICE)) == ["2001:db8:1::2f", "2001:db8:1::30", "2001:db8:1::31"]
+    segment = lab.inventory._segments[("eth0", None)]
+    assert segment is not None and len(segment.owners) == 3
+
+
+def test_a_conflict_ends_when_one_device_loses_the_address() -> None:
+    lab = Lab(max_ips_per_asset=1)
+    lab.see(packet(ALICE, "192.0.2.10"), packet(BOB, "192.0.2.10", at=1), packet(ALICE, "192.0.2.11", at=2))
+    assert lab.bindings(ALICE) == {"192.0.2.11": "traffic"}
+    assert not lab.asset(BOB).addresses["192.0.2.10"].conflict
