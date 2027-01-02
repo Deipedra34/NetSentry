@@ -71,3 +71,19 @@ def test_an_open_network_dashboard_says_why_it_is_read_only(database: Database) 
 def test_no_page_when_disabled(database: Database) -> None:
     client = create_app(database, assets_config=AssetsConfig(enabled=False)).test_client()
     assert client.get("/devices").status_code == 404
+
+
+def test_the_detail_page(database: Database, tmp_path: Path) -> None:
+    page = page_of(create_app(database, bind_host="127.0.0.1").test_client(), "/devices/2")
+    assert 'id="label-form"' in page and 'id="note-form"' in page and 'data-state="approved"' in page
+    add_user(database, "first-admin")
+    add_user(database, "victor", role="viewer")
+    client = make_app(database, tmp_path).test_client()
+    login(client, "victor")
+    page = page_of(client, "/devices/2")
+    assert 'id="label-form"' not in page and "canWrite: false" in page and "csrfToken: null" in page
+
+
+@pytest.mark.parametrize("path", ["/devices/99", "/devices/" + "9" * 30, "/devices/x"])
+def test_unknown_device_pages_are_404(database: Database, path: str) -> None:
+    assert create_app(database).test_client().get(path).status_code == 404

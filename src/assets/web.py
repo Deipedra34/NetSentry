@@ -160,6 +160,18 @@ def init_assets(
             **write_context(),
         )
 
+    @app.route("/devices/<int:asset_id>")
+    @login_required
+    def device_page(asset_id: int) -> Any:
+        """One device. The page loads its content from the API."""
+        with database.transaction() as conn:
+            if asset_id > MAX_ID or store.get_asset(conn, asset_id) is None:
+                return NOT_FOUND, 404
+        return render_template(
+            "device.html", asset_id=asset_id, max_label_length=admin.MAX_LABEL_LENGTH,
+            max_note_length=admin.MAX_NOTE_LENGTH, **write_context(),
+        )
+
     def field(name: str) -> Any:
         """The one field of a JSON body; anything else in it is refused."""
         body = request.get_json(silent=True)

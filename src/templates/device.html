@@ -1,0 +1,158 @@
+{% extends "auth_base.html" %}
+{% block title %}Device {{ asset_id }} &middot; NetSentry{% endblock %}
+{% block styles %}{% include "incident_styles.css.html" %}{% include "device_styles.css.html" %}
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1.25rem; font-size: 0.88rem; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 6rem; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem; font: inherit; font-size: 0.88rem; }
+  #note-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.88rem; }
+{% endblock %}
+{% block header_right %}
+<div class="user-nav">
+  {% if current_user %}<span>{{ current_user.username }} &middot; {{ current_user.role }}</span>{% endif %}
+  <a class="button" href="/devices">All devices</a>
+  <a class="button" href="/">Dashboard</a>
+</div>
+{% endblock %}
+{% block content %}
+<div class="page-head"><h2 id="title">Device {{ asset_id }}</h2><span id="badges"></span></div>
+<div id="flash" class="message" hidden></div>
+{% if write_refusal %}<div class="message error">{{ write_refusal }}</div>{% endif %}
+<dl class="facts" id="facts"></dl>
+
+{% if can_write %}
+<h3>Review</h3>
+<div class="filters" id="state-buttons">
+  <button type="button" class="button primary" data-state="approved">Approve</button>
+  <button type="button" class="button" data-state="ignored">Ignore</button>
+  <button type="button" class="button" data-state="unknown">Back to unknown</button>
+</div>
+<form class="filters" id="label-form">
+  <input type="text" name="label" maxlength="{{ max_label_length }}" placeholder="Label" aria-label="Label">
+  <button type="submit" class="button">Save label</button>
+</form>
+<form id="note-form">
+  <textarea name="note" maxlength="{{ max_note_length }}" aria-label="Note" placeholder="Note (plain text)"></textarea>
+  <button type="submit" class="button">Save note</button>
+</form>
+{% else %}
+<h3>Note</h3>
+<div id="note-text" class="muted"></div>
+{% endif %}
+
+<h3>Addresses</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Address</th><th>Learned from</th><th>First seen</th><th>Last seen</th></tr></thead>
+  <tbody id="addresses-body"><tr><td colspan="4" class="empty">Loading&hellip;</td></tr></tbody>
+</table></div>
+
+<h3>Services</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Port</th><th>Connections accepted</th><th>First seen</th><th>Last seen</th></tr></thead>
+  <tbody id="services-body"></tbody>
+</table></div>
+
+<h3>Changes</h3>
+<div class="table-wrap"><table>
+  <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Details</th></tr></thead>
+  <tbody id="audit-body"></tbody>
+</table></div>
+<script>
+const PAGE = {
+  id: {{ asset_id|tojson }},
+  canWrite: {{ can_write|tojson }},
+  csrfToken: {{ page_csrf_token|tojson }},
+};
+{% include "incident_script.js.html" %}
+{% include "device_script.js.html" %}
+const SOURCE_NAMES = {dhcp: "DHCP", arp: "ARP", ndp: "NDP", traffic: "traffic"};
+
+function fact(list, name, value) {
+  list.append(el("dt", name), el("dd", value === null || value === undefined || value === "" ? "—" : value));
+}
+
+function fill(id, columns, entries, empty, cells) {
+  const body = document.getElementById(id);
+  if (!entries.length) {
+    emptyRow(body, columns, empty);
+    return;
+  }
+  body.replaceChildren(...entries.map((entry) => {
+    const row = el("tr");
+    for (const cell of cells(entry)) {
+      const column = el("td");
+      column.append(cell instanceof Node ? cell : String(cell));
+      row.append(column);
+    }
+    return row;
+  }));
+}
+
+function show(device) {
+  document.getElementById("title").textContent = device.label || device.mac;
+  document.getElementById("badges").replaceChildren(
+    onlineDot(device.online), stateBadge(device.state), ...device.roles.map((role) => el("span", roleName(role), "badge")));
+  const facts = document.getElementById("facts");
+  facts.replaceChildren();
+  fact(facts, "MAC address", device.mac);
+  fact(facts, "Vendor", device.randomized ? "private (randomized) address, no vendor" : device.vendor || "unknown");
+  fact(facts, "Segment", device.segment);
+  fact(facts, "First seen", formatTime(device.first_seen));
+  fact(facts, "Last seen", formatTime(device.last_seen) + (device.stale ? " (stale)" : ""));
+  if (device.approved_by) fact(facts, "Approved by", device.approved_by);
+  if (device.hostname) fact(facts, "Calls itself", device.hostname);
+  if (device.vendor_class) fact(facts, "DHCP client", device.vendor_class);
+  fact(facts, "OS hint (a guess)", osText(device));
+  if (device.os_signature) fact(facts, "SYN signature", device.os_signature);
+
+  fill("addresses-body", 4, device.addresses, "No address seen.", (address) => [
+    addressLine(address), Object.hasOwn(SOURCE_NAMES, address.source) ? SOURCE_NAMES[address.source] : "other",
+    formatTime(address.first_seen), formatTime(address.last_seen)]);
+  fill("services-body", 4, device.services, "No accepted connection seen.", (service) => [
+    `${service.protocol}/${service.port}`, service.count, formatTime(service.first_seen), formatTime(service.last_seen)]);
+  fill("audit-body", 4, device.audit, "No changes yet.", (entry) => [
+    formatTime(entry.timestamp), entry.actor, entry.action.replaceAll("_", " "), entry.details]);
+
+  if (PAGE.canWrite) {
+    document.querySelector("#label-form input").value = device.label;
+    document.querySelector("#note-form textarea").value = device.note;
+    for (const button of document.querySelectorAll("#state-buttons button")) {
+      button.disabled = button.dataset.state === device.state;
+    }
+  } else {
+    document.getElementById("note-text").textContent = device.note || "No note.";
+  }
+}
+
+async function load() {
+  try {
+    show(await api("/api/devices/" + PAGE.id));
+  } catch (error) {
+    showMessage(error.message, "error");
+  }
+}
+
+async function change(field, value) {
+  try {
+    await post(`/api/devices/${PAGE.id}/${field}`, {[field]: value});
+    showMessage("Saved.", "success");
+    await load();
+  } catch (error) {
+    showMessage(error.message, "error");
+  }
+}
+
+if (PAGE.canWrite) {
+  for (const button of document.querySelectorAll("#state-buttons button")) {
+    button.addEventListener("click", () => change("state", button.dataset.state));
+  }
+  for (const field of ["label", "note"]) {
+    document.getElementById(`${field}-form`).addEventListener("submit", (event) => {
+      event.preventDefault();
+      change(field, event.target.elements[field].value);
+    });
+  }
+}
+load();
+</script>
+{% endblock %}
