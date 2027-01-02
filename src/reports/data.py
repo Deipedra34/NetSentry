@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from typing import Dict, List, Optional, Tuple
 
+from src.assets.models import UNKNOWN, Asset
+from src.assets.store import AssetFilter, list_assets
 from src.database import BlockedIP, Database, Event, ThreatIntelResult
 from src.incidents.models import Incident
 from src.incidents.store import IncidentFilter, IncidentStore
@@ -392,6 +394,31 @@ def incidents(database: Database, period: ReportPeriod, limit: int = MAX_INCIDEN
     return IncidentStore(database).list(window, limit=limit, sort="score")
 
 
+# rows of the report's devices table
+MAX_DEVICES = 20
+
+
+@dataclass
+class DeviceSummary:
+    """The report's devices: unknown ones first, then those new in the
+    period, at most MAX_DEVICES; the counts are of all of them."""
+
+    shown: List[Asset] = field(default_factory=list)
+    new: int = 0
+    unknown: int = 0
+
+
+def devices(database: Database, period: ReportPeriod, limit: int = MAX_DEVICES) -> DeviceSummary:
+    """Devices first seen in the period, and every device that is still
+    unknown at the time of the report."""
+    window = AssetFilter(first_since=period.start.timestamp(), first_until=period.end.timestamp() - 1e-6)
+    with database.transaction() as conn:
+        unknown, unknown_count = list_assets(conn, AssetFilter(state=UNKNOWN), 0.0, limit, sort="first_seen")
+        new, new_count = list_assets(conn, window, 0.0, limit, sort="state")
+    shown = {asset.id: asset for asset in [*unknown, *new]}
+    return DeviceSummary(list(shown.values())[:limit], new_count, unknown_count)
+
+
 @dataclass
 class ReportData:
     """Everything one report shows -- what src/reports/pdf.py lays out."""
@@ -410,6 +437,9 @@ class ReportData:
     # there are in all; empty when incidents are disabled
     incidents: List[Incident] = field(default_factory=list)
     total_incidents: int = 0
+    # devices first seen in the period and those nobody reviewed yet; empty
+    # without a device inventory
+    devices: DeviceSummary = field(default_factory=DeviceSummary)
 
     @property
     def is_empty(self) -> bool:
@@ -440,4 +470,5 @@ def collect_report_data(
         notable_events=notable_events(database, period, max_notable_events),
         incidents=top_incidents,
         total_incidents=total_incidents,
+        devices=devices(database, period),
     )

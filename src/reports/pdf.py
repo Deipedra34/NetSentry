@@ -16,7 +16,7 @@ so long details can never push a table off the page.
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import partial
 from typing import IO, Any, Dict, List, Optional, Tuple, Union
 # escapes text for reportlab's paragraph markup; nothing is parsed as XML
@@ -464,6 +464,33 @@ def _incidents_section(data: ReportData) -> List[Flowable]:
     ]
 
 
+def _devices_section(data: ReportData) -> List[Flowable]:
+    found = data.devices
+    if not found.shown:
+        return []
+    rows: List[List[Any]] = [["Device", "Vendor", "Addresses", "State", "First seen"]]
+    for asset in found.shown:
+        addresses = [address.ip for address in asset.recent_addresses()]
+        more = f" and {len(addresses) - 3} more" if len(addresses) > 3 else ""
+        rows.append([
+            _cell(f"{asset.label} ({asset.mac})" if asset.label else asset.mac),
+            _cell("private address" if asset.randomized else asset.vendor or "unknown"),
+            _cell(", ".join(addresses[:3]) + more),
+            asset.state,
+            _local_time(data, datetime.fromtimestamp(asset.first_seen, timezone.utc)),
+        ])
+    note = (
+        f"{found.new} device(s) first seen in this period and {found.unknown} unknown device(s) not reviewed yet, "
+        f"as of when this report was generated; {len(found.shown)} shown."
+    )
+    return [
+        _heading("Devices"),
+        _table(rows, [0.28, 0.2, 0.26, 0.1, 0.16]),
+        Spacer(1, 1.5 * mm),
+        Paragraph(_text(note), STYLES["note"]),
+    ]
+
+
 # characters of an event's details shown before it's cut off
 MAX_DETAILS_LENGTH = 300
 
@@ -540,6 +567,7 @@ def build_story(data: ReportData) -> List[Flowable]:
         _types_section,
         _timeline_section,
         _incidents_section,
+        _devices_section,
         _sources_section,
         _countries_section,
         _threat_intel_section,
