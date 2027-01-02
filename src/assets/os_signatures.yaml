@@ -1,0 +1,33 @@
+# What the first packet of a TCP connection looks like per operating
+# system: the initial TTL, the order of the TCP options, and typical
+# windows. Used for the "OS hint" of the device inventory, a guess that is
+# only ever displayed.
+#
+# Deliberately few: only combinations documented in the public p0f v3
+# fingerprint database (p0f.fp, by Michal Zalewski). Many systems share
+# them, a user can change all of them, and newer versions drift. Add your
+# own below; the first match wins.
+#
+#   ttl:      64, 128 or 255, the value the system starts with
+#   options:  mss, nop, ws (window scale), sok (SACK permitted), ts
+#             (timestamps) in order; a trailing end-of-options is ignored
+#   windows:  optional; the hint's confidence is "medium" when the window
+#             is one of these, "low" otherwise
+signatures:
+  # p0f: 10, 20 and 44 times an MSS of 1460
+  - name: Linux or Android
+    ttl: 64
+    options: mss,sok,ts,nop,ws
+    windows: [14600, 29200, 64240]
+  - name: Windows
+    ttl: 128
+    options: mss,nop,ws,nop,nop,sok
+    windows: [8192, 16384, 65535]
+  - name: macOS or iOS
+    ttl: 64
+    options: mss,nop,ws,nop,nop,ts,sok
+    windows: [65535]
+  - name: FreeBSD
+    ttl: 64
+    options: mss,nop,ws,sok,ts
+    windows: [65535]
