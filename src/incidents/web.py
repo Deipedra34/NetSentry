@@ -11,6 +11,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from flask import Flask, g, jsonify, render_template, request
 
+from src.assets.context import device_for_actor, devices_for_events
 from src.auth import CSRF_HEADER, ROLE_ADMIN, admin_required, csrf_token, login_required
 from src.block_management import ACTOR_LOCAL
 from src.database import Database
@@ -117,12 +118,15 @@ def _host(database: Database, incident: Incident) -> Optional[Dict[str, Any]]:
     }
 
 
-def init_incidents(app: Flask, database: Database, auth_enabled: bool = False, bind_host: Optional[str] = None) -> None:
+def init_incidents(
+    app: Flask, database: Database, auth_enabled: bool = False, bind_host: Optional[str] = None, devices: bool = False
+) -> None:
     """Registers the endpoints. Reading is for everyone signed in; the
     analyst's changes follow the block management rules: the admin role
     and the session's CSRF token with auth on, and with auth off only
     local requests to a dashboard that only listens on localhost, with
-    this app's own token. There is no endpoint that deletes an incident."""
+    this app's own token. There is no endpoint that deletes an incident.
+    devices: also show what the device inventory knows about an actor."""
     incidents = IncidentStore(database)
     local_csrf_token = app.config.setdefault("NETSENTRY_LOCAL_CSRF_TOKEN", secrets.token_urlsafe(32))
 
@@ -237,6 +241,9 @@ def init_incidents(app: Flask, database: Database, auth_enabled: bool = False, b
         payload["led_to"] = incidents.pivots(incident_id)
         payload["audit"] = [entry.to_dict() for entry in incidents.audit(incident_id)]
         payload["host"] = _host(database, incident)
+        device = device_for_actor(database, incident.actor_key) if devices else None
+        if device is not None:
+            payload["device"] = device
         return jsonify(payload)
 
     @app.route("/api/incidents/<int:incident_id>/events")
@@ -248,6 +255,9 @@ def init_incidents(app: Flask, database: Database, auth_enabled: bool = False, b
             return jsonify({"error": NOT_FOUND}), 404
         page, per_page = _page()
         events, total = incidents.events(incident_id, limit=per_page, offset=(page - 1) * per_page)
+        if devices:
+            known = devices_for_events(database, [(e["event_type"], e["source_ip"], e["details"]) for e in events])
+            events = [{**e, "device": d} if d is not None else e for e, d in zip(events, known, strict=True)]
         return jsonify(_paged(events, total, page, per_page))
 
     @app.route("/api/incidents/<int:incident_id>/status", methods=["POST"])

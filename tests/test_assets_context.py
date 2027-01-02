@@ -8,8 +8,10 @@ import pytest
 
 from src.assets import admin, store
 from src.assets.models import Address, Asset
-from src.config import AssetsConfig
+from src.config import AssetsConfig, Config, IncidentsConfig
 from src.database import Database, Event
+from src.incidents.correlator import Correlator
+from src.incidents.rebuild import rebuild_incidents
 from src.web import create_app
 from tests.assets_helpers import ALICE, BOB, ROUTER, START
 
@@ -56,3 +58,39 @@ def test_nothing_changes_with_the_inventory_off(database: Database) -> None:
     log(database, "PORT_SCAN", "192.0.2.10", "by address")
     event = create_app(database, assets_config=AssetsConfig(enabled=False)).test_client().get("/api/events").json[0]
     assert set(event) == {"id", "timestamp", "source_ip", "event_type", "details", "threat_intel"}
+
+
+def incidents(database: Database) -> Any:
+    """Every incident row, correlated from the stored events."""
+    correlator = Correlator(database, IncidentsConfig())
+    for event in database.get_events():
+        correlator.process(event)
+    with database.transaction() as conn:
+        return [tuple(row) for row in conn.execute("SELECT * FROM incidents")]
+
+
+def test_incidents_name_the_device_without_depending_on_it(database: Database) -> None:
+    log(database, "PORT_SCAN", "192.0.2.10", "by address")
+    rows = incidents(database)
+    client = create_app(database).test_client()
+    before = client.get("/api/incidents").json["entries"][0]["score"]
+    assert client.get("/api/incidents/1").json["device"]["mac"] == BOB
+    assert client.get("/api/incidents/1/events").json["entries"][0]["device"]["label"] == "<b>TV</b>"
+    admin.set_state(database, 2, "ignored", "cli")
+    assert client.get("/api/incidents/1").json["device"]["state"] == "ignored"
+    with database.transaction() as conn:
+        assert [tuple(row) for row in conn.execute("SELECT * FROM incidents")] == rows
+        conn.execute("DELETE FROM assets")
+    assert "device" not in client.get("/api/incidents/1").json
+    rebuild_incidents(database, Config(), database.get_events()[0].timestamp)
+    assert client.get("/api/incidents").json["entries"][0]["score"] == before
+
+
+def test_an_incident_of_a_mac_address(database: Database) -> None:
+    log(database, "NEW_DEVICE", "0.0.0.0", f"New device: MAC {ALICE} on eth0, unknown vendor")
+    incidents(database)
+    client = create_app(database).test_client()
+    assert client.get("/api/incidents/1").json["device"]["mac"] == ALICE
+    off = create_app(database, assets_config=AssetsConfig(enabled=False)).test_client()
+    assert "device" not in off.get("/api/incidents/1").json
+    assert "device" not in off.get("/api/incidents/1/events").json["entries"][0]

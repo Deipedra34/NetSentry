@@ -908,12 +908,12 @@ def create_app(  # nosec B107
             )
 
     incidents_config = incidents_config or IncidentsConfig()
+    assets_config = assets_config or AssetsConfig()
     if incidents_config.enabled:
         # imported here: src/incidents/web.py uses this module's helpers
         from src.incidents.web import init_incidents
 
-        init_incidents(app, database, auth_enabled, bind_host)
-    assets_config = assets_config or AssetsConfig()
+        init_incidents(app, database, auth_enabled, bind_host, devices=assets_config.enabled)
     if assets_config.enabled:
         from src.assets.web import init_assets
 

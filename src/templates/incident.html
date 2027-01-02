@@ -93,6 +93,14 @@ function hostFacts(list, host) {
   fact(list, "Block", [link]);
 }
 
+// what the device inventory has now, not when the incident happened
+function deviceLink(device) {
+  const name = device.label || (device.randomized ? "private address" : device.vendor) || device.mac;
+  const link = el("a", `${name} (${device.state})`, "incident-link");
+  link.href = "/devices/" + Number(device.id);
+  return link;
+}
+
 function linkList(ids) {
   return ids.flatMap((id, index) => (index ? [", ", incidentLink(id, "#" + id)] : [incidentLink(id, "#" + id)]));
 }
@@ -108,6 +116,7 @@ function show(incident) {
   if (incident.closed_at) fact(facts, "Closed", formatTime(incident.closed_at));
   fact(facts, "Events", incident.event_count);
   hostFacts(facts, incident.host);
+  if (incident.device) fact(facts, "Device", [deviceLink(incident.device)]);
   if (incident.pivot_from !== null) fact(facts, "Follows incident", linkList([incident.pivot_from]));
   if (incident.led_to.length) fact(facts, "Led to", linkList(incident.led_to));
 
@@ -142,7 +151,9 @@ function show(incident) {
 
 function eventRow(event) {
   const row = el("tr");
-  row.append(el("td", formatTime(event.timestamp)), el("td", event.event_type), el("td", event.source_ip),
+  const source = el("td", event.source_ip);
+  if (event.device) source.append(el("br"), deviceLink(event.device));
+  row.append(el("td", formatTime(event.timestamp)), el("td", event.event_type), source,
              el("td", stageLabel(event.stage)), el("td", event.details));
   return row;
 }
