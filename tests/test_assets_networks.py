@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from typing import Dict, List, Optional, Tuple
+
 import pytest
 
 from src.assets import networks
-from src.assets.networks import LocalNetworks, segment_name
+from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
+from src.packet_info import InterfaceInfo
 
 
 @pytest.mark.parametrize("ip, local", [
@@ -56,3 +59,36 @@ def test_remembered_answers_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None
 def test_segment_names() -> None:
     assert segment_name("eth0") == "eth0"
     assert segment_name("eth0", 20) == "eth0.20"
+
+
+def interfaces(configured: List[str], known: Dict[Optional[str], InterfaceInfo]) -> InterfaceNetworks:
+    return InterfaceNetworks(configured, lambda name: known.get(name, InterfaceInfo(name or "default")))
+
+
+def test_an_interface_uses_its_own_networks() -> None:
+    table = interfaces([], {"eth0": InterfaceInfo("eth0", ("192.0.2.0/24", "fe80::/64"))})
+    name, local = table.get("eth0")
+    assert name == "eth0" and local.contains("192.0.2.5") and not local.contains("10.0.0.5")
+
+
+def test_configured_networks_win() -> None:
+    table = interfaces(["10.0.0.0/8"], {"eth0": InterfaceInfo("eth0", ("192.0.2.0/24",))})
+    _, local = table.get("eth0")
+    assert local.contains("10.1.2.3") and not local.contains("192.0.2.5")
+    assert table.get("eth1")[1].contains("10.1.2.3")
+
+
+def test_default_interface_gets_its_real_name() -> None:
+    assert interfaces([], {None: InterfaceInfo("en0", ("192.0.2.0/24",))}).get(None)[0] == "en0"
+
+
+@pytest.mark.parametrize("networks_", [(), ("fe80::/64",)])
+def test_unknown_networks_turn_the_interface_off_with_one_warning(
+    networks_: Tuple[str, ...], caplog: pytest.LogCaptureFixture
+) -> None:
+    table = interfaces([], {"eth0": InterfaceInfo("eth0", networks_)})
+    for _ in range(3):
+        _, local = table.get("eth0")
+        assert not local
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1 and "assets.local_networks" in warnings[0].getMessage()

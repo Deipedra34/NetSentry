@@ -4,9 +4,13 @@
 from __future__ import annotations
 
 import ipaddress
-from typing import Dict, Iterable, List, Optional
+import logging
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from src.addresses import IPAddress, IPNetwork, in_networks, parse_address, parse_network
+from src.packet_info import InterfaceInfo
+
+logger = logging.getLogger("netsentry.assets")
 
 _LINK_LOCAL = ipaddress.IPv6Network("fe80::/10")
 # answers remembered per LocalNetworks; cleared when full, so a flood of
@@ -58,3 +62,33 @@ class LocalNetworks:
 def segment_name(interface: str, vlan_id: Optional[int] = None) -> str:
     """"eth0", or "eth0.20" for frames tagged with VLAN 20."""
     return interface if vlan_id is None else f"{interface}.{vlan_id}"
+
+
+class InterfaceNetworks:
+    """The name and local networks of each capture interface: the
+    configured networks for every one of them, else the interface's own,
+    read once through lookup (src/sniffer.py interface_info)."""
+
+    def __init__(self, configured: Iterable[str], lookup: Callable[[Optional[str]], InterfaceInfo]) -> None:
+        self._configured = list(configured)
+        self._lookup = lookup
+        self._known: Dict[Optional[str], Tuple[str, LocalNetworks]] = {}
+
+    def get(self, interface: Optional[str]) -> Tuple[str, LocalNetworks]:
+        """(name, networks) of an interface; None is the default one. The
+        networks are empty, after one warning, when nothing is configured
+        and nothing can be determined: its devices are then not listed,
+        rather than guessing that every private address is local."""
+        known = self._known.get(interface)
+        if known is None:
+            info = self._lookup(interface)
+            # a link-local route alone says nothing about the network
+            own = [network for network in info.networks if not network.startswith("fe80:")]
+            networks = LocalNetworks(self._configured or own)
+            if not networks:
+                logger.warning(
+                    "The local networks of interface %s are unknown, so the device inventory is off for it. "
+                    "Set assets.local_networks in config.yaml to turn it on.", info.name,
+                )
+            known = self._known[interface] = (info.name, networks)
+        return known
