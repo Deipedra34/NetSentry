@@ -642,6 +642,33 @@ incidents:
     cooldown_seconds: 600 # per incident
   siem_summary: false # also send a summary to the SIEM when an incident opens, escalates or closes
 
+# Passive device inventory: the devices on the monitored segment, learned
+# from captured traffic only (NetSentry never sends a packet for it), on
+# the dashboard's Devices page, with an event for a new device and for MAC
+# flooding. Use it only on networks you own or may monitor. See README.md
+# "Device Discovery" and docs/assets.md.
+assets:
+  enabled: true
+  learning_hours: 24 # devices first seen this long after the first observation are approved silently
+  alert_on_new_device: true # NEW_DEVICE event for an unknown device after learning
+  new_device_severity: medium # low, medium, high or critical
+  alert_on_randomized_mac: false # also for randomized (private) MACs, which phones change often
+  local_networks: [] # CIDR ranges on the segment, e.g. [192.168.1.0/24]; empty = the interface's own
+  max_assets: 5000 # devices stored at most
+  max_ips_per_asset: 32 # most recent addresses kept per device
+  max_services_per_asset: 256
+  flush_interval_seconds: 10 # changes are written to the database this often
+  online_threshold_minutes: 15 # seen within this long = online
+  stale_after_days: 90 # marked stale after this long without traffic, never deleted
+  mac_flood:
+    enabled: true # MAC_FLOODING event
+    max_new_macs: 30 # more new MACs than this on one segment...
+    window_seconds: 60 # ...within this long are a flood, and are not stored
+  oui_paths: [data/oui.csv] # IEEE vendor registry files; get them with --update-oui
+  os_hints: true # low-confidence guess from TTL and TCP options, for display only
+  collect_hostnames: false # DHCP host names often contain a person's name
+  include_hostname_in_alerts: false
+
 # Manual blocking from the dashboard's Blocked IPs page (/blocks) and the
 # CLI (--block, --unblock): block or unblock IPs and CIDR ranges by hand,
 # change how long a block lasts, and review the block history and an audit

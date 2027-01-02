@@ -100,3 +100,9 @@ def test_check_assets_config_uses_the_config_section() -> None:
     config = Config()
     config.assets.max_assets = 1
     assert check_assets_config(config) and config.assets.max_assets == 10
+
+
+def test_shipped_config_file_matches_the_defaults() -> None:
+    config = load_config(Path(__file__).resolve().parent.parent / "config.yaml")
+    assert config.assets == AssetsConfig()
+    assert check_assets_config(config) == []
