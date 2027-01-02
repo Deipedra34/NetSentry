@@ -117,6 +117,11 @@ class PacketInfo:
     vlan_id: Optional[int] = None
     # the IPv4 TTL or IPv6 hop limit as it arrived
     ttl: Optional[int] = None
+    # only set for the two handshake packets that carry SYN: the window, and
+    # the short names of the TCP options in order ("mss", "nop", "ws", "sok",
+    # "ts", "eol", "other")
+    tcp_window: Optional[int] = None
+    tcp_options: Optional[Tuple[str, ...]] = None
     # original Scapy packet object, if this PacketInfo came from a live
     # capture (sniffer.py sets it) -- None for hand-built test packets
     raw_packet: Optional[Any] = None

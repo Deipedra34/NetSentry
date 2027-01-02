@@ -63,6 +63,25 @@ def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
     info.dhcp_server_id = server_id
 
 
+# Scapy's option names -> the short ones p0f and nmap also use
+_TCP_OPTION_NAMES = {"MSS": "mss", "NOP": "nop", "WScale": "ws", "SAckOK": "sok", "Timestamp": "ts", "EOL": "eol"}
+# a TCP header has room for 40 bytes of options
+MAX_TCP_OPTIONS = 40
+
+
+def _parse_syn(tcp: Any, info: PacketInfo) -> None:
+    """Fills info's window and option order from a SYN or SYN-ACK. Garbled
+    options leave both None, with a debug log."""
+    try:
+        window = int(tcp.window)
+        names = [_TCP_OPTION_NAMES.get(option[0], "other") for option in tcp.options[:MAX_TCP_OPTIONS]]
+    except Exception:  # noqa: BLE001 - malformed options must never take down capture
+        logger.debug("Skipping malformed TCP options from %s", info.src_ip, exc_info=True)
+        return
+    info.tcp_window = window
+    info.tcp_options = tuple(names)
+
+
 def _parse_tcp(tcp: Any, info: PacketInfo) -> None:
     """Fills info's TCP fields (and the TLS handshake fields, when the
     segment carries a ClientHello or Certificate) from a Scapy TCP layer."""
@@ -70,6 +89,8 @@ def _parse_tcp(tcp: Any, info: PacketInfo) -> None:
     info.src_port = int(tcp.sport)
     info.dst_port = int(tcp.dport)
     info.tcp_flags = str(tcp.flags)
+    if "S" in info.tcp_flags:
+        _parse_syn(tcp, info)
 
     # Cheap pre-check (TLS record content type is always the first
     # byte) so plain TCP traffic doesn't pay for handshake parsing.

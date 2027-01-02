@@ -146,6 +146,8 @@ class PacketView:
     eth_src: Optional[str] = None
     vlan_id: Optional[int] = None
     ttl: Optional[int] = None
+    tcp_window: Optional[int] = None
+    tcp_options: Optional[Tuple[str, ...]] = None
     interface: Optional[str] = None
 
     @property

@@ -4,18 +4,19 @@ ones; nothing is sent."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 pytest.importorskip("scapy.all")
 
-from scapy.layers.inet import IP, UDP  # noqa: E402
+from scapy.layers.inet import IP, TCP, UDP  # noqa: E402
 from scapy.layers.inet6 import IPv6  # noqa: E402
 from scapy.layers.l2 import ARP, Dot1Q, Ether  # noqa: E402
 
 from src.packet_info import PacketInfo  # noqa: E402
-from src.sniffer import decode_frame, parse_packet  # noqa: E402
+from src.sniffer import _parse_syn, decode_frame, parse_packet  # noqa: E402
 
 MAC = "00:11:22:33:44:55"
 OTHER = "00:11:22:33:44:66"
@@ -61,3 +62,47 @@ def test_ttl_of_both_ip_versions() -> None:
     assert parse(Ether(src=MAC, dst=OTHER) / IP(dst="192.0.2.2", ttl=63) / UDP()).ttl == 63
     assert parse(Ether(src=MAC, dst=OTHER) / IPv6(src="2001:db8::1", dst="2001:db8::2", hlim=255) / UDP()).ttl == 255
     assert parse(Ether(src=MAC, dst=OTHER) / ARP()).ttl is None
+
+
+LINUX_OPTIONS = [("MSS", 1460), ("SAckOK", b""), ("Timestamp", (1, 0)), ("NOP", None), ("WScale", 7)]
+
+
+@pytest.mark.parametrize("flags", ["S", "SA"])
+def test_handshake_options_and_window(flags: str) -> None:
+    tcp = TCP(flags=flags, window=64240, options=LINUX_OPTIONS)
+    info = parse(Ether(src=MAC, dst=OTHER) / IP(dst="192.0.2.2") / tcp)
+    assert info.tcp_window == 64240
+    assert info.tcp_options == ("mss", "sok", "ts", "nop", "ws")
+
+
+def test_other_segments_have_no_handshake_fields() -> None:
+    tcp = TCP(flags="PA", window=500, options=LINUX_OPTIONS)
+    info = parse(Ether(src=MAC, dst=OTHER) / IP(dst="192.0.2.2") / tcp)
+    assert info.tcp_window is None and info.tcp_options is None
+
+
+def test_syn_without_options() -> None:
+    info = parse(Ether(src=MAC, dst=OTHER) / IPv6(src="2001:db8::1", dst="2001:db8::2") / TCP(flags="S"))
+    assert info.tcp_options == ()
+
+
+def test_unknown_options_are_named_other() -> None:
+    tcp = TCP(flags="S", options=[("MSS", 1460), (200, b"ab")])
+    info = parse(Ether(src=MAC, dst=OTHER) / IP(dst="192.0.2.2") / tcp)
+    assert info.tcp_options is not None and info.tcp_options[:2] == ("mss", "other")
+
+
+def test_every_truncation_and_corruption_of_a_syn_is_survived() -> None:
+    frame = bytes(Ether(src=MAC, dst=OTHER) / IP(dst="192.0.2.2") / TCP(flags="S", options=LINUX_OPTIONS))
+    for length in range(14, len(frame)):
+        parse_packet(decode_frame(frame[:length], 1000.0))
+    for position in range(54, len(frame)):
+        for value in (0, 1, 255):
+            info = parse_packet(decode_frame(frame[:position] + bytes([value]) + frame[position + 1:], 1000.0))
+            assert info is not None and len(info.tcp_options or ()) <= 40
+
+
+def test_garbled_options_leave_the_fields_empty() -> None:
+    info = PacketInfo(timestamp=0.0)
+    _parse_syn(SimpleNamespace(window=1024, options=[()]), info)
+    assert info.tcp_options is None and info.tcp_window is None
