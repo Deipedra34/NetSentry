@@ -1,20 +1,23 @@
 """The device table: what the packets seen so far say about the devices on
 each segment (docs/assets-design.md). Pure bookkeeping on one packet at a
 time, with packet timestamps as the only clock; the caller serializes the
-calls and does the database work (src/assets/service.py)."""
+calls and says when to flush() (src/assets/service.py)."""
 
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections import deque
 from typing import Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from src.addresses import aggregation_prefix, parse_address
+from src.assets import store
 from src.assets.mac import device_mac, is_randomized
 from src.assets.models import Address, Asset
 from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
 from src.assets.oui import OuiTable
 from src.config import AssetsConfig
+from src.database import Database
 from src.packet_info import PacketInfo
 
 logger = logging.getLogger("netsentry.assets")
@@ -36,7 +39,7 @@ WARNING_SECONDS = 60.0
 class Device:
     """An Asset plus what only matters while it is in memory."""
 
-    __slots__ = ("asset", "changed", "last", "changed_ips", "remote")
+    __slots__ = ("asset", "changed", "last", "changed_ips", "saved_ips", "remote")
 
     def __init__(self, asset: Asset) -> None:
         self.asset = asset
@@ -46,6 +49,8 @@ class Device:
         self.last: Optional[Address] = None
         # the addresses to write at the next flush
         self.changed_ips: Set[str] = set()
+        # the addresses that have a row
+        self.saved_ips: Set[str] = set()
         # remote sources behind this MAC -> when seen, oldest first
         self.remote: Dict[str, float] = {}
 
@@ -292,6 +297,36 @@ class Inventory:
             segment.new_macs.append(now)
         self.device_count += 1
         return device
+
+    def flush(self, database: Database) -> int:
+        """Writes what changed since the last flush, in one transaction;
+        returns how many devices that were. If it fails, everything is
+        still there for the next attempt."""
+        if not self._changed:
+            return 0
+        new = [device.asset for device in self._changed if device.asset.id is None]
+        try:
+            with database.transaction() as conn:
+                for device in self._changed:
+                    self._write(conn, device)
+        except BaseException:
+            for asset in new:
+                asset.id = None
+            raise
+        flushed, self._changed = self._changed, []
+        for device in flushed:
+            device.changed = False
+            device.changed_ips.clear()
+            device.saved_ips = set(device.asset.addresses)
+        return len(flushed)
+
+    @staticmethod
+    def _write(conn: sqlite3.Connection, device: Device) -> None:
+        asset = device.asset
+        store.save_asset(conn, asset)
+        assert asset.id is not None  # nosec B101 - set by save_asset()
+        addresses = [asset.addresses[ip] for ip in device.changed_ips]
+        store.save_addresses(conn, asset.id, addresses, device.saved_ips - asset.addresses.keys())
 
     def find(self, segment: str, mac: str) -> Optional[Asset]:
         """A device by segment name and MAC."""
