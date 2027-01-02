@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from src.assets.models import ROLES, Address, Asset, Service, epoch, iso
+from src.database import AuditEntry
 
 # what the inventory observes; the writer touches nothing else of a row
 # that exists, so it can't undo what a person just changed
@@ -226,3 +228,20 @@ def summary(conn: sqlite3.Connection, online_since: float) -> Dict[str, int]:
         (iso(online_since),),
     ).fetchone()
     return {"total": row[0], "online": row[1], "unknown": row[2]}
+
+
+def add_audit(conn: sqlite3.Connection, entry: AuditEntry) -> None:
+    conn.execute(
+        "INSERT INTO asset_audit (timestamp, actor, action, target, details, result) VALUES (?, ?, ?, ?, ?, ?)",
+        (entry.timestamp.isoformat(), entry.actor, entry.action, entry.target, entry.details, entry.result),
+    )
+
+
+def audit_for(conn: sqlite3.Connection, target: str, limit: int = 100) -> List[AuditEntry]:
+    """The audit entries about a device, newest first."""
+    rows = conn.execute("SELECT * FROM asset_audit WHERE target = ? ORDER BY id DESC LIMIT ?", (target, limit))
+    return [
+        AuditEntry(row["actor"], row["action"], row["target"], row["result"], row["details"],
+                   datetime.fromisoformat(row["timestamp"]), row["id"])
+        for row in rows
+    ]
