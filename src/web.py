@@ -24,7 +24,15 @@ from flask import Flask, Response, flash, g, jsonify, redirect, render_template,
 
 from src.auth import CSRF_HEADER, ROLE_ADMIN, admin_required, csrf_token, login_required, passive_session
 from src.block_management import ACTOR_LOCAL, BlockFailed, BlockManager, BlockRefused, printable
-from src.config import AuthConfig, Config, IncidentsConfig, LiveStreamConfig, ReportsConfig, validate_live_stream
+from src.config import (
+    AssetsConfig,
+    AuthConfig,
+    Config,
+    IncidentsConfig,
+    LiveStreamConfig,
+    ReportsConfig,
+    validate_live_stream,
+)
 from src.database import Database
 
 logger = logging.getLogger("netsentry.web")
@@ -835,6 +843,7 @@ def create_app(  # nosec B107
     live_stream_config: Optional[LiveStreamConfig] = None,
     plugin_host: Optional[Any] = None,
     incidents_config: Optional[IncidentsConfig] = None,
+    assets_config: Optional[AssetsConfig] = None,
 ) -> Flask:
     """Builds the Flask app. refresh_interval just gets passed through to the
     template so the JS knows how often to poll. username/password enable
@@ -874,6 +883,9 @@ def create_app(  # nosec B107
     incidents_config (the config's incidents section; the defaults if None)
     decides whether the incident pages and endpoints exist. They only read
     and annotate incidents; correlating them is the capture's job.
+
+    assets_config (the config's assets section; the defaults if None) does
+    the same for the device inventory.
     """
     app = Flask(__name__)
     app.config["NETSENTRY_DB"] = database
@@ -901,6 +913,11 @@ def create_app(  # nosec B107
         from src.incidents.web import init_incidents
 
         init_incidents(app, database, auth_enabled, bind_host)
+    assets_config = assets_config or AssetsConfig()
+    if assets_config.enabled:
+        from src.assets.web import init_assets
+
+        init_assets(app, database, assets_config)
 
     # legacy Basic Auth, only when the session login isn't in use
     auth_required = bool(username and password) and not auth_enabled and not disable_auth

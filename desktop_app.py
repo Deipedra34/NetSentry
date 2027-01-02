@@ -156,6 +156,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         bind_host="127.0.0.1",
         live_stream_config=config.live_stream,
         incidents_config=config.incidents,
+        assets_config=config.assets,
     )
     port = _find_free_port(config.web.port)
 
