@@ -113,6 +113,8 @@ class Inventory:
         if now > device.asset.last_seen:
             device.asset.last_seen = now
         self._touch(device)
+        if packet.dhcp_message_type is not None:
+            self._dhcp(segment, packet)
         ip = packet.src_ip
         if device.last is not None and device.last.ip == ip and packet.protocol not in _ANNOUNCING:
             device.last.last_seen = max(now, device.last.last_seen)
@@ -120,6 +122,14 @@ class Inventory:
         elif ip is not None:
             self._bind_sender(segment, device, packet, ip)
         return device
+
+    def _dhcp(self, segment: Segment, packet: PacketInfo) -> None:
+        """Binds the address a server acknowledges to the client, if that
+        is a device already seen: an ACK alone doesn't make one."""
+        if packet.dhcp_message_type == "ACK" and packet.src_port == 67 and packet.dhcp_yiaddr is not None:
+            client = segment.devices.get(device_mac(packet.dhcp_chaddr) or "")
+            if client is not None:
+                self._bind(segment, client, packet.dhcp_yiaddr, "dhcp", packet.timestamp)
 
     def _bind_sender(self, segment: Segment, device: Device, packet: PacketInfo, ip: str) -> None:
         """Binds the packet's source address to the device that sent it.

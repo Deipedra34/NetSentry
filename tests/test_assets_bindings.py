@@ -7,7 +7,7 @@ from typing import Any, Optional
 import pytest
 
 from src.packet_info import PacketInfo
-from tests.assets_helpers import ALICE, BOB, START, Lab, packet
+from tests.assets_helpers import ALICE, BOB, ROUTER, START, Lab, packet
 
 
 def arp(mac: str, ip: str, claimed: Optional[str] = None, **fields: Any) -> PacketInfo:
@@ -78,3 +78,22 @@ def test_neighbor_discovery_naming_another_mac_or_none_is_plain_traffic() -> Non
     lab = Lab()
     lab.see(ndp(ALICE, "fe80::10", "2001:db8:1::10", ndp_lladdr=BOB), ndp(ALICE, "fe80::10", "2001:db8:1::10"))
     assert lab.bindings(ALICE) == {"fe80::10": "traffic"}
+
+
+def ack(client: str, ip: str, **fields: Any) -> PacketInfo:
+    values = {"dhcp_message_type": "ACK", "src_port": 67, "dst_port": 68, **fields}
+    return packet(ROUTER, "192.0.2.1", dhcp_chaddr=client, dhcp_yiaddr=ip, **values)
+
+
+def test_dhcp_ack_binds_the_client_and_is_the_best_source() -> None:
+    lab = Lab()
+    lab.see(packet(ALICE, "0.0.0.0"), ack(ALICE, "192.0.2.10"), arp(ALICE, "192.0.2.10", at=1))
+    assert lab.bindings(ALICE) == {"192.0.2.10": "dhcp"}
+    assert lab.bindings(ROUTER) == {"192.0.2.1": "traffic"}
+
+
+def test_dhcp_acks_that_bind_nothing() -> None:
+    lab = Lab()
+    lab.see(packet(ALICE), ack(BOB, "192.0.2.11"), ack(ALICE, "10.0.0.5"), ack("ff:ff:ff:ff:ff:ff", "192.0.2.12"))
+    lab.see(ack(ALICE, "192.0.2.10", dhcp_message_type="OFFER"), ack(ALICE, "192.0.2.10", src_port=68))
+    assert lab.bindings(ALICE) == {} and not lab.knows(BOB)
