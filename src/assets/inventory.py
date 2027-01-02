@@ -9,6 +9,7 @@ import logging
 from collections import deque
 from typing import Callable, Deque, Dict, List, Optional, Set, Tuple
 
+from src.addresses import aggregation_prefix, parse_address
 from src.assets.mac import device_mac, is_randomized
 from src.assets.models import Address, Asset
 from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
@@ -24,6 +25,9 @@ RANKS: Dict[str, int] = {"traffic": 1, "ndp": 3, "arp": 3, "dhcp": 4}
 # protocols whose packets say more than their source address
 _ANNOUNCING = frozenset({"ARP", "ICMPv6"})
 ROUTER_ADVERTISEMENT = 134  # ICMPv6 type
+# this many different remote sources within the window make a gateway
+GATEWAY_REMOTE_SOURCES = 10
+GATEWAY_WINDOW_SECONDS = 300.0
 MAX_REFUSED = 10_000
 # the warning about refused devices is logged at most this often
 WARNING_SECONDS = 60.0
@@ -32,7 +36,7 @@ WARNING_SECONDS = 60.0
 class Device:
     """An Asset plus what only matters while it is in memory."""
 
-    __slots__ = ("asset", "changed", "last", "changed_ips")
+    __slots__ = ("asset", "changed", "last", "changed_ips", "remote")
 
     def __init__(self, asset: Asset) -> None:
         self.asset = asset
@@ -42,6 +46,8 @@ class Device:
         self.last: Optional[Address] = None
         # the addresses to write at the next flush
         self.changed_ips: Set[str] = set()
+        # remote sources behind this MAC -> when seen, oldest first
+        self.remote: Dict[str, float] = {}
 
 
 class Segment:
@@ -156,10 +162,36 @@ class Inventory:
             # the gateway's own addresses are known from ARP and NDP
             return
         device.last = self._bind(segment, device, ip, "traffic", packet.timestamp)
+        if device.last is None and self._is_remote(ip):
+            self._count_remote(segment, device, ip, packet.timestamp)
+
+    @staticmethod
+    def _is_remote(ip: str) -> bool:
+        """A unicast address (already known not to be local) that someone
+        elsewhere could have; not what a host without an address uses."""
+        address = parse_address(ip)
+        return address is not None and not (
+            address.is_multicast or address.is_unspecified or address.is_loopback or address.is_link_local
+        )
+
+    def _count_remote(self, segment: Segment, device: Device, ip: str, now: float) -> None:
+        """A MAC that many remote hosts seem to have is a router's."""
+        # one remote IPv6 host has a whole /64 to pick addresses from
+        key = str(aggregation_prefix(ip, 64) or ip)
+        device.remote.pop(key, None)
+        device.remote[key] = now
+        while device.remote:
+            oldest = next(iter(device.remote))
+            if device.remote[oldest] > now - GATEWAY_WINDOW_SECONDS:
+                break
+            del device.remote[oldest]
+        if len(device.remote) >= GATEWAY_REMOTE_SOURCES:
+            self._make_gateway(segment, device)
 
     def _make_gateway(self, segment: Segment, device: Device) -> None:
         """Marks a gateway, and forgets what plain traffic had bound to it."""
         device.asset.is_gateway = True
+        device.remote.clear()
         device.last = None
         for address in list(device.asset.addresses.values()):
             if address.source == "traffic":
