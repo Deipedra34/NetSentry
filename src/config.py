@@ -1424,6 +1424,93 @@ def check_incidents_config(config: Config) -> List[str]:
     return validate_incidents(config.incidents)
 
 
+# assets setting -> (smallest, largest) safe value, clamped like the
+# incidents limits above
+ASSETS_LIMITS: Dict[str, Tuple[int, int]] = {
+    "learning_hours": (0, 24 * 90),
+    "max_assets": (10, 100_000),
+    "max_ips_per_asset": (1, 256),
+    "max_services_per_asset": (1, 4096),
+    "flush_interval_seconds": (1, 300),
+    "online_threshold_minutes": (1, 1440),
+    "stale_after_days": (1, 3650),
+}
+MAC_FLOOD_LIMITS: Dict[str, Tuple[int, int]] = {
+    "max_new_macs": (1, 10_000),
+    "window_seconds": (1, 3600),
+}
+_ASSETS_FLAGS = ("enabled", "alert_on_new_device", "alert_on_randomized_mac", "os_hints", "collect_hostnames",
+                 "include_hostname_in_alerts")
+
+
+def _check_text_list(section: str, settings: Any, name: str, default: List[str]) -> List[str]:
+    """Keeps the text entries of a list setting; a single string becomes a
+    one-item list, anything else is reported and replaced or dropped."""
+    value = getattr(settings, name)
+    if isinstance(value, str):
+        value = [value]
+    if value is None:
+        value = []
+    if not isinstance(value, list):
+        setattr(settings, name, default)
+        return [f"{section}.{name} must be a list, not {value!r}; using {default}"]
+    kept = [entry.strip() for entry in value if isinstance(entry, str) and entry.strip()]
+    setattr(settings, name, kept)
+    dropped = len(value) - len(kept)
+    return [f"{section}.{name}: ignoring {dropped} entries that are not text"] if dropped else []
+
+
+def _check_local_networks(settings: AssetsConfig) -> List[str]:
+    """Keeps the local_networks entries that are networks. "Everything"
+    (a /0) is refused: it would file every remote host as a local device."""
+    from src.addresses import parse_network
+
+    warnings = _check_text_list("assets", settings, "local_networks", [])
+    kept: List[str] = []
+    for entry in settings.local_networks:
+        network = parse_network(entry)
+        if network is None or network.prefixlen == 0:
+            warnings.append(f"assets.local_networks: {entry!r} is not a usable network; ignoring it")
+        else:
+            kept.append(str(network))
+    settings.local_networks = kept
+    return warnings
+
+
+def validate_assets(settings: AssetsConfig) -> List[str]:
+    """Clamps unsafe assets values in place, returning one warning per
+    value changed. Bad true/false values fall back to their defaults, an
+    unknown new_device_severity to "medium"."""
+    defaults = AssetsConfig()
+    warnings: List[str] = []
+    for name in _ASSETS_FLAGS:
+        warnings.extend(_check_flag("assets", settings, name, getattr(defaults, name)))
+    warnings.extend(_clamp_whole_numbers("assets", settings, defaults, ASSETS_LIMITS))
+    flood = settings.mac_flood
+    if not isinstance(flood, MacFloodConfig):
+        warnings.append("assets.mac_flood must be a mapping; using the defaults")
+        settings.mac_flood = flood = MacFloodConfig()
+    flood_defaults = MacFloodConfig()
+    warnings.extend(_check_flag("assets.mac_flood", flood, "enabled", flood_defaults.enabled))
+    warnings.extend(_clamp_whole_numbers("assets.mac_flood", flood, flood_defaults, MAC_FLOOD_LIMITS))
+    severity = settings.new_device_severity
+    level = severity.strip().lower() if isinstance(severity, str) else None
+    if level not in INCIDENT_SEVERITIES:
+        warnings.append(f"assets.new_device_severity must be one of {list(INCIDENT_SEVERITIES)}, "
+                        f"not {severity!r}; using {defaults.new_device_severity}")
+        level = defaults.new_device_severity
+    settings.new_device_severity = level
+    warnings.extend(_check_local_networks(settings))
+    warnings.extend(_check_text_list("assets", settings, "oui_paths", defaults.oui_paths))
+    return warnings
+
+
+def check_assets_config(config: Config) -> List[str]:
+    """validate_assets() for config.assets; main.py logs the warnings at
+    startup."""
+    return validate_assets(config.assets)
+
+
 def load_config(path: str | Path | None) -> Config:
     """Loads config from the yaml file at `path`, defaults for anything
     that's missing. If path is None or just doesn't exist we don't error out,
