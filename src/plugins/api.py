@@ -118,6 +118,7 @@ class PacketView:
     arp_op: Optional[int] = None
     dns_qname: Optional[str] = None
     dns_qtype: Optional[str] = None
+    dns_is_response: Optional[bool] = None
     tls_ja3: Optional[str] = None
     tls_cert_subject: Optional[str] = None
     tls_cert_issuer: Optional[str] = None

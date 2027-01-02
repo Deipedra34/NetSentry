@@ -50,6 +50,8 @@ class PacketInfo:
     # dns_qtype the record type as a string (e.g. "A", "TXT", "CNAME").
     dns_qname: Optional[str] = None
     dns_qtype: Optional[str] = None
+    # True for a DNS response, False for a query, None without DNS
+    dns_is_response: Optional[bool] = None
     # TLS handshake fields, only set for packets carrying a parseable
     # ClientHello or Certificate message -- see src/tls_parser.py and
     # sniffer.py. tls_ja3 is the client's JA3 fingerprint (MD5 hex string);

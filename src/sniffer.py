@@ -138,6 +138,7 @@ def _parse_dns(packet: Any, info: PacketInfo) -> None:
     if DNS not in packet:
         return
     dns = packet[DNS]
+    info.dns_is_response = bool(getattr(dns, "qr", 0))
     question = dns.qd
     # dns.qd is a list on modern Scapy, a chained packet on older ones
     if isinstance(question, list):

@@ -12,6 +12,7 @@ import pytest
 pytest.importorskip("scapy.all")
 
 from scapy.layers.dhcp import BOOTP, DHCP  # noqa: E402
+from scapy.layers.dns import DNS, DNSQR  # noqa: E402
 from scapy.layers.inet import IP, TCP, UDP  # noqa: E402
 from scapy.layers.inet6 import (  # noqa: E402
     ICMPv6ND_NA,
@@ -156,3 +157,14 @@ def test_source_link_layer_address_option() -> None:
     assert asking.ndp_source_lladdr == MAC and asking.ndp_lladdr == MAC
     answering = parse(ip6 / ICMPv6ND_NA(tgt="2001:db8::1") / ICMPv6NDOptDstLLAddr(lladdr=MAC))
     assert answering.ndp_source_lladdr is None and answering.ndp_lladdr == MAC
+
+
+def test_dns_direction() -> None:
+    def dns(qr: int) -> PacketInfo:
+        udp = UDP(sport=53, dport=5353)
+        return parse(Ether(src=MAC, dst=OTHER) / IP(src="192.0.2.1", dst="192.0.2.2") / udp
+                     / DNS(qr=qr, qd=DNSQR(qname="example.com")))
+
+    assert dns(1).dns_is_response is True
+    assert dns(0).dns_is_response is False
+    assert parse(Ether(src=MAC, dst=OTHER) / IP(src="192.0.2.1", dst="192.0.2.2") / TCP()).dns_is_response is None
