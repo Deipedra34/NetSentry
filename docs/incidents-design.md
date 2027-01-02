@@ -42,10 +42,10 @@ Every event type has one stage:
 | credential_access | BRUTE_FORCE |
 | command_and_control | BEACONING, DNS_TUNNEL, TLS_ANOMALY |
 | exfiltration | DATA_EXFILTRATION |
-| network_manipulation | ARP_SPOOF, NDP_SPOOF, ROGUE_DHCP_SERVER, DHCP_STARVATION, ROGUE_RA, RA_FLOOD, ROGUE_DHCPV6_SERVER |
+| network_manipulation | ARP_SPOOF, NDP_SPOOF, ROGUE_DHCP_SERVER, DHCP_STARVATION, ROGUE_RA, RA_FLOOD, ROGUE_DHCPV6_SERVER, MAC_FLOODING |
 | impact | SYN_FLOOD, ICMP_FLOOD |
 | anomaly | TRAFFIC_ANOMALY, ML_ANOMALY, ICMP_OVERSIZED |
-| other | plugin types without a declared stage, unknown types |
+| other | NEW_DEVICE, plugin types without a declared stage, unknown types |
 
 The table lives in `src/incidents/stages.py`. A test fails if any type
 in the authoritative list (`EVENT_TYPES` in `src/web.py`) has no stage,

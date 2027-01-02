@@ -51,11 +51,13 @@ BUILTIN_STAGES: Dict[str, str] = {
     "ROGUE_RA": "network_manipulation",
     "RA_FLOOD": "network_manipulation",
     "ROGUE_DHCPV6_SERVER": "network_manipulation",
+    "MAC_FLOODING": "network_manipulation",
     "SYN_FLOOD": "impact",
     "ICMP_FLOOD": "impact",
     "TRAFFIC_ANOMALY": "anomaly",
     "ML_ANOMALY": "anomaly",
     "ICMP_OVERSIZED": "anomaly",
+    "NEW_DEVICE": "other",
 }
 
 

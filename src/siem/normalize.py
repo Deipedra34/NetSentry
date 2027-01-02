@@ -42,7 +42,8 @@ TEST_EVENT_DETAILS = "NetSentry SIEM forwarding test event -- not a real detecti
 # kept upper case in event_name ("DNS tunnel", "TLS anomaly"), except the
 # few spelled with a lower-case letter ("Rogue DHCPv6 server")
 _ACRONYMS = {
-    "ARP", "DHCP", "DHCPV6", "DNS", "DOS", "ICMP", "IP", "ML", "NDP", "RA", "SIEM", "SYN", "TCP", "TLS", "UDP",
+    "ARP", "DHCP", "DHCPV6", "DNS", "DOS", "ICMP", "IP", "MAC", "ML", "NDP", "RA", "SIEM", "SYN", "TCP", "TLS",
+    "UDP",
 }
 _SPELLED = {"DHCPV6": "DHCPv6"}
 

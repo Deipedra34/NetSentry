@@ -50,7 +50,10 @@ logger = logging.getLogger("netsentry.notifications")
 # Beaconing (regular callbacks to one destination) points at C2 traffic like
 # DNS tunneling and TLS anomalies do, and is ranked the same. Data
 # exfiltration (an internal host uploading far more than normal) is the bulk
-# counterpart of DNS tunneling's covert exfil, ranked the same too.
+# counterpart of DNS tunneling's covert exfil, ranked the same too. MAC
+# flooding is a layer-2 attack like ARP spoofing. A new device is no attack,
+# but the alert only exists to tell someone; it is raised once per device and
+# assets.alert_on_new_device turns it off.
 CRITICAL_EVENT_TYPES = {
     "SYN_FLOOD",
     "ARP_SPOOF",
@@ -70,6 +73,8 @@ CRITICAL_EVENT_TYPES = {
     "ROGUE_RA",
     "RA_FLOOD",
     "ROGUE_DHCPV6_SERVER",
+    "NEW_DEVICE",
+    "MAC_FLOODING",
 }
 
 # Relative ranking within CRITICAL_EVENT_TYPES, low to high -- formalizes the
@@ -95,6 +100,8 @@ EVENT_SEVERITY: Dict[str, str] = {
     "ROGUE_RA": "high",
     "RA_FLOOD": "high",
     "ROGUE_DHCPV6_SERVER": "high",
+    "NEW_DEVICE": "medium",  # the default; assets.new_device_severity decides
+    "MAC_FLOODING": "high",
     "SYN_FLOOD": "critical",
 }
 
@@ -146,12 +153,15 @@ def is_critical_type(event_type: str) -> bool:
 
 def event_level(event_type: str, severity: Optional[str] = None) -> str:
     """The level (low ... critical) an event counts as. Built-in types:
-    EVENT_SEVERITY, "low" if not listed. Plugin types: the event's own
+    EVENT_SEVERITY, "low" if not listed; a new device has the severity
+    assets.new_device_severity gave its event. Plugin types: the event's own
     severity (or the type's declared default) only when the plugin is
     configured as critical, "low" otherwise -- a plugin can't make its
     events more important on its own."""
     plugin_type = _plugin_type(event_type)
     if plugin_type is None:
+        if event_type == "NEW_DEVICE" and severity in SEVERITY_LEVELS:
+            return str(severity)
         return EVENT_SEVERITY.get(event_type, SEVERITY_LEVELS[0])
     if not plugin_type.critical:
         return SEVERITY_LEVELS[0]

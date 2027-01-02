@@ -59,6 +59,8 @@ EVENT_TYPES: Tuple[str, ...] = (
     "ROGUE_RA",
     "RA_FLOOD",
     "ROGUE_DHCPV6_SERVER",
+    "NEW_DEVICE",
+    "MAC_FLOODING",
 )
 
 # ?range= value -> (window length, bucket size), both in seconds. Buckets are

@@ -149,6 +149,8 @@
   .badge.ROGUE_RA { background: rgba(244,143,177,0.15); color: #f48fb1; }
   .badge.RA_FLOOD { background: rgba(128,203,196,0.15); color: #80cbc4; }
   .badge.ROGUE_DHCPV6_SERVER { background: rgba(206,147,216,0.15); color: #ce93d8; }
+  .badge.NEW_DEVICE { background: rgba(144,202,249,0.15); color: #90caf9; }
+  .badge.MAC_FLOODING { background: rgba(255,112,67,0.15); color: #ff7043; }
   .charts-header {
     display: flex;
     align-items: center;
@@ -554,6 +556,8 @@ const TYPE_COLORS = {
   ROGUE_RA: "#f48fb1",
   RA_FLOOD: "#80cbc4",
   ROGUE_DHCPV6_SERVER: "#ce93d8",
+  NEW_DEVICE: "#90caf9",
+  MAC_FLOODING: "#ff7043",
 };
 const css = getComputedStyle(document.documentElement);
 const MUTED = css.getPropertyValue("--muted").trim();
@@ -897,6 +901,7 @@ const LIVE_TYPE_LABELS = {
   PING_SWEEP: "ping sweep", ICMP_OVERSIZED: "oversized ICMP", DHCP_STARVATION: "DHCP starvation",
   ROGUE_DHCP_SERVER: "rogue DHCP server", BEACONING: "beaconing", DATA_EXFILTRATION: "data exfiltration",
   NDP_SPOOF: "NDP spoofing", ROGUE_RA: "rogue RA", RA_FLOOD: "RA flood", ROGUE_DHCPV6_SERVER: "rogue DHCPv6 server",
+  NEW_DEVICE: "new device", MAC_FLOODING: "MAC flooding",
 };
 
 // --- pure helpers: strings in, strings out --------------------------------
