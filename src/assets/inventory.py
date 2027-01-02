@@ -5,6 +5,7 @@ calls and does the database work (src/assets/service.py)."""
 
 from __future__ import annotations
 
+import logging
 from collections import deque
 from typing import Callable, Deque, Dict, List, Optional, Tuple
 
@@ -14,6 +15,12 @@ from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
 from src.assets.oui import OuiTable
 from src.config import AssetsConfig
 from src.packet_info import PacketInfo
+
+logger = logging.getLogger("netsentry.assets")
+
+MAX_REFUSED = 10_000
+# the warning about refused devices is logged at most this often
+WARNING_SECONDS = 60.0
 
 
 class Device:
@@ -37,6 +44,11 @@ class Segment:
         self.devices: Dict[str, Device] = {}
         # when the newest devices were added; no longer than max_new_macs
         self.added: Deque[float] = deque()
+        # MACs there was no room for, oldest first: only so that one is
+        # counted once. At most MAX_REFUSED, however large the flood
+        self.refused: Dict[str, None] = {}
+        # when a MAC was first seen, added or refused; at most MAX_REFUSED
+        self.new_macs: Deque[float] = deque(maxlen=MAX_REFUSED)
 
 
 class Inventory:
@@ -59,6 +71,9 @@ class Inventory:
         # the devices to write at the next flush
         self._changed: List[Device] = []
         self.device_count = 0
+        # how many different MACs were refused
+        self.refused_count = 0
+        self._warned: Optional[float] = None
 
     def _segment(self, packet: PacketInfo) -> Optional[Segment]:
         key = (packet.interface, packet.vlan_id)
@@ -83,6 +98,7 @@ class Inventory:
         device = segment.devices.get(mac)
         if device is None:
             if not self._admitted(segment, now):
+                self._refuse(segment, mac, now)
                 return None
             device = self._add(segment, mac, now)
         if now > device.asset.last_seen:
@@ -104,10 +120,39 @@ class Inventory:
             segment.added.popleft()
         return self.device_count < self.settings.max_assets and len(segment.added) < flood.max_new_macs
 
+    def _refuse(self, segment: Segment, mac: str, now: float) -> None:
+        """Counts a device there is no room for."""
+        if mac in segment.refused:
+            return
+        if len(segment.refused) >= MAX_REFUSED:
+            del segment.refused[next(iter(segment.refused))]
+        segment.refused[mac] = None
+        segment.new_macs.append(now)
+        self.refused_count += 1
+        if self._warned is None or abs(now - self._warned) >= WARNING_SECONDS:
+            self._warned = now
+            logger.warning(
+                "Not listing new device %s on %s: %s (%d refused so far). See assets.max_assets and "
+                "assets.mac_flood in config.yaml.", mac, segment.name,
+                "the inventory is full" if self.device_count >= self.settings.max_assets
+                else "too many new devices at once", self.refused_count,
+            )
+
+    def new_mac_count(self, segment: Segment, now: float) -> int:
+        """How many MACs were new within the flood window."""
+        start = now - self.settings.mac_flood.window_seconds
+        while segment.new_macs and segment.new_macs[0] <= start:
+            segment.new_macs.popleft()
+        return len(segment.new_macs)
+
     def _add(self, segment: Segment, mac: str, now: float) -> Device:
         asset = Asset(segment.name, mac, now, now, randomized=is_randomized(mac), vendor=self._oui.lookup(mac))
         device = segment.devices[mac] = Device(asset)
         segment.added.append(now)
+        if mac in segment.refused:
+            del segment.refused[mac]
+        else:
+            segment.new_macs.append(now)
         self.device_count += 1
         return device
 
