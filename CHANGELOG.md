@@ -7,6 +7,52 @@ dates; the entries are taken from the commit history of each tag.
 
 ## [Unreleased]
 
+## [3.9.0] - 2027-01-02
+
+### Added
+
+- **Device discovery**, on by default: an inventory of the devices on the
+  monitored segment with their IP addresses, vendor, roles, TCP services,
+  an OS hint and when they were seen. It is passive: it reads the packets
+  NetSentry captures anyway and never sends one. See `docs/assets.md` and
+  `docs/assets-design.md`.
+- A `NEW_DEVICE` event for a device that is new after the learning period
+  (24 hours per segment), and a `MAC_FLOODING` event when more new MAC
+  addresses appear than `assets.mac_flood` allows. Both notify like other
+  critical events; neither ever causes an automatic block.
+- A **Devices** page and a page per device on the dashboard, and summary
+  cards on the main page. Admins can approve or ignore a device and give
+  it a label and a note; every change is audited.
+- The label or vendor, and the state, of a known device next to its
+  address in events and incidents.
+- `/api/devices`, `/api/devices/summary`, `/api/devices/<id>` and
+  `/api/devices.csv`, and `POST` endpoints for state, label, note and
+  approving every unknown device.
+- `--list-devices`, `--show-device`, `--approve-device`,
+  `--approve-all-devices` and `--export-devices`.
+- `--update-oui` downloads the IEEE vendor registry. It is the only part
+  that uses the network, and runs only when asked to. No vendor data
+  ships with NetSentry.
+- A Devices section in PDF reports, and the MAC address and vendor of a
+  new device in SIEM output.
+- An `assets` section in `config.yaml`. An existing configuration needs no
+  change.
+- Benchmarks for the inventory: `assets.observe`, `assets.pipeline`,
+  `assets.flood` and `assets.memory`.
+
+### Changed
+
+- Packets cost more to process: about 11 µs each for the inventory with
+  5,000 active devices, and a few percent more parsing time even with the
+  inventory off. See `docs/performance.md`.
+
+### Upgrading
+
+- The database gains six tables when it is first opened; the events table
+  is not changed.
+- The first 24 hours after the upgrade are the learning period. To leave
+  the feature off, set `assets.enabled: false`.
+
 ## [3.8.0] - 2026-12-29
 
 ### Added
@@ -558,7 +604,8 @@ dates; the entries are taken from the commit history of each tag.
   ARP spoofing, SYN flood and traffic anomaly detectors, SQLite event
   storage, the web dashboard, and a native desktop app launcher.
 
-[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.8.0...HEAD
+[Unreleased]: https://github.com/Deipedra34/NetSentry/compare/v3.9.0...HEAD
+[3.9.0]: https://github.com/Deipedra34/NetSentry/compare/v3.8.0...v3.9.0
 [3.8.0]: https://github.com/Deipedra34/NetSentry/compare/v3.7.0...v3.8.0
 [3.7.0]: https://github.com/Deipedra34/NetSentry/compare/v3.6.0...v3.7.0
 [3.6.0]: https://github.com/Deipedra34/NetSentry/compare/v3.5.0...v3.6.0
