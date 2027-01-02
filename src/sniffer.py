@@ -40,6 +40,10 @@ def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
             logger.debug("Skipping DHCP packet with bad hardware address length %d", hlen)
             return
 
+        yiaddr = canonical(bootp.yiaddr)
+        if yiaddr == "0.0.0.0":  # nosec B104 - a value compared, nothing is bound
+            yiaddr = None
+
         message_type: Optional[str] = None
         server_id: Optional[str] = None
         for option in packet[DHCP].options:
@@ -61,6 +65,7 @@ def _parse_dhcp(packet: Any, info: PacketInfo) -> None:
     info.dhcp_message_type = message_type
     info.dhcp_chaddr = ":".join(f"{b:02x}" for b in chaddr[:hlen])
     info.dhcp_server_id = server_id
+    info.dhcp_yiaddr = yiaddr
 
 
 # Scapy's option names -> the short ones p0f and nmap also use

@@ -11,6 +11,7 @@ import pytest
 
 pytest.importorskip("scapy.all")
 
+from scapy.layers.dhcp import BOOTP, DHCP  # noqa: E402
 from scapy.layers.inet import IP, TCP, UDP  # noqa: E402
 from scapy.layers.inet6 import IPv6  # noqa: E402
 from scapy.layers.l2 import ARP, Dot1Q, Ether  # noqa: E402
@@ -20,6 +21,12 @@ from src.sniffer import _parse_syn, decode_frame, parse_packet  # noqa: E402
 
 MAC = "00:11:22:33:44:55"
 OTHER = "00:11:22:33:44:66"
+
+
+def dhcp(message_type: str, *options: Any, yiaddr: str = "0.0.0.0") -> Any:
+    bootp = BOOTP(op=2, chaddr=bytes.fromhex("001122334455"), yiaddr=yiaddr)
+    return (Ether(src=MAC, dst=OTHER) / IP(src="192.0.2.1", dst="192.0.2.9") / UDP(sport=67, dport=68) / bootp
+            / DHCP(options=[("message-type", message_type), *options, "end"]))
 
 
 def parse(packet: Any) -> PacketInfo:
@@ -106,3 +113,10 @@ def test_garbled_options_leave_the_fields_empty() -> None:
     info = PacketInfo(timestamp=0.0)
     _parse_syn(SimpleNamespace(window=1024, options=[()]), info)
     assert info.tcp_options is None and info.tcp_window is None
+
+
+def test_dhcp_address_given_to_the_client() -> None:
+    info = parse(dhcp("ack", yiaddr="192.0.2.9"))
+    assert info.dhcp_message_type == "ACK" and info.dhcp_chaddr == MAC
+    assert info.dhcp_yiaddr == "192.0.2.9"
+    assert parse(dhcp("nak")).dhcp_yiaddr is None

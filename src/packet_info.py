@@ -67,6 +67,9 @@ class PacketInfo:
     dhcp_message_type: Optional[str] = None
     dhcp_chaddr: Optional[str] = None
     dhcp_server_id: Optional[str] = None
+    # the address the server gives the client ("your IP address" in the
+    # BOOTP header), None when it is 0.0.0.0
+    dhcp_yiaddr: Optional[str] = None
     length: int = 0
     # the IP packet's length without Ethernet framing, when there is one --
     # see sniffer.py: the IPv4 total length field (header + payload), or for

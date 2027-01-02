@@ -126,6 +126,7 @@ class PacketView:
     dhcp_message_type: Optional[str] = None
     dhcp_chaddr: Optional[str] = None
     dhcp_server_id: Optional[str] = None
+    dhcp_yiaddr: Optional[str] = None
     length: int = 0
     ip_length: Optional[int] = None
     ip_version: Optional[int] = None
