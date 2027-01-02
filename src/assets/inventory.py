@@ -51,6 +51,8 @@ class Segment:
         self.networks = networks
         self.first_seen = first_seen
         self.devices: Dict[str, Device] = {}
+        # address -> the devices that have it
+        self.owners: Dict[str, List[Device]] = {}
         # when the newest devices were added; no longer than max_new_macs
         self.added: Deque[float] = deque()
         # MACs there was no room for, oldest first: only so that one is
@@ -158,12 +160,25 @@ class Inventory:
             if not segment.networks.contains(ip):
                 return None
             address = addresses[ip] = Address(ip, source, now, now)
+            owners = segment.owners.setdefault(ip, [])
+            owners.append(device)
+            if len(owners) > 1:
+                # every one keeps the address; who is right is not ours to say
+                self._mark_conflict(ip, owners)
         elif RANKS[source] > RANKS[address.source]:
             address.source = source
         address.last_seen = max(now, address.last_seen)
         device.changed_ips.add(ip)
         self._touch(device)
         return address
+
+    def _mark_conflict(self, ip: str, owners: List[Device]) -> None:
+        for owner in owners:
+            address = owner.asset.addresses[ip]
+            if address.conflict != (len(owners) > 1):
+                address.conflict = len(owners) > 1
+                owner.changed_ips.add(ip)
+                self._touch(owner)
 
     def _touch(self, device: Device) -> None:
         if not device.changed:

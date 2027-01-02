@@ -97,3 +97,20 @@ def test_dhcp_acks_that_bind_nothing() -> None:
     lab.see(packet(ALICE), ack(BOB, "192.0.2.11"), ack(ALICE, "10.0.0.5"), ack("ff:ff:ff:ff:ff:ff", "192.0.2.12"))
     lab.see(ack(ALICE, "192.0.2.10", dhcp_message_type="OFFER"), ack(ALICE, "192.0.2.10", src_port=68))
     assert lab.bindings(ALICE) == {} and not lab.knows(BOB)
+
+
+def test_an_address_two_devices_use_is_kept_for_both_and_marked() -> None:
+    lab = Lab()
+    lab.see(arp(ALICE, "192.0.2.10"), packet(ALICE, "192.0.2.11"))
+    assert not lab.asset(ALICE).addresses["192.0.2.10"].conflict
+    lab.see(packet(BOB, "192.0.2.10", at=5))
+    for mac, source in ((ALICE, "arp"), (BOB, "traffic")):
+        address = lab.asset(mac).addresses["192.0.2.10"]
+        assert address.conflict and address.source == source
+    assert not lab.asset(ALICE).addresses["192.0.2.11"].conflict
+
+
+def test_the_same_address_on_two_segments_is_no_conflict() -> None:
+    lab = Lab()
+    lab.see(packet(ALICE, "192.0.2.10"), packet(BOB, "192.0.2.10", interface="eth1"))
+    assert not lab.asset(ALICE).addresses["192.0.2.10"].conflict
