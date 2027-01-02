@@ -21,6 +21,8 @@ logger = logging.getLogger("netsentry.assets")
 # how an address was learned -> how much that is worth
 # (docs/assets-design.md "Bindings")
 RANKS: Dict[str, int] = {"traffic": 1, "ndp": 3, "arp": 3, "dhcp": 4}
+# protocols whose packets say more than their source address
+_ANNOUNCING = frozenset({"ARP", "ICMPv6"})
 MAX_REFUSED = 10_000
 # the warning about refused devices is logged at most this often
 WARNING_SECONDS = 60.0
@@ -112,7 +114,7 @@ class Inventory:
             device.asset.last_seen = now
         self._touch(device)
         ip = packet.src_ip
-        if device.last is not None and device.last.ip == ip and not packet.is_arp:
+        if device.last is not None and device.last.ip == ip and packet.protocol not in _ANNOUNCING:
             device.last.last_seen = max(now, device.last.last_seen)
             device.changed_ips.add(device.last.ip)
         elif ip is not None:
@@ -121,9 +123,19 @@ class Inventory:
 
     def _bind_sender(self, segment: Segment, device: Device, packet: PacketInfo, ip: str) -> None:
         """Binds the packet's source address to the device that sent it.
-        ARP is left out: its sender address is only a claim."""
+        ARP and NDP announce an address; that counts only when they name
+        the MAC that sent the frame, not when it speaks for another one."""
         if packet.is_arp:
+            if device_mac(packet.src_mac) == device.asset.mac:
+                self._bind(segment, device, ip, "arp", packet.timestamp)
             return
+        if packet.ndp_target is not None:
+            announced, named = packet.ndp_target, packet.ndp_lladdr
+            if packet.ndp_source_lladdr is not None:
+                # a solicitation names who is asking, not who is asked for
+                announced, named = ip, packet.ndp_source_lladdr
+            if device_mac(named) == device.asset.mac:
+                self._bind(segment, device, announced, "ndp", packet.timestamp)
         device.last = self._bind(segment, device, ip, "traffic", packet.timestamp)
 
     def _bind(self, segment: Segment, device: Device, ip: str, source: str, now: float) -> Optional[Address]:

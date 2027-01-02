@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+from typing import Any, Optional
+
 import pytest
 
-from tests.assets_helpers import ALICE, START, Lab, packet
+from src.packet_info import PacketInfo
+from tests.assets_helpers import ALICE, BOB, START, Lab, packet
+
+
+def arp(mac: str, ip: str, claimed: Optional[str] = None, **fields: Any) -> PacketInfo:
+    return packet(mac, ip, src_mac=claimed or mac, is_arp=True, arp_op=2, protocol="ARP", **fields)
+
+
+def ndp(mac: str, source: str, target: str, **fields: Any) -> PacketInfo:
+    return packet(mac, source, ndp_target=target, protocol="ICMPv6", **fields)
 
 
 @pytest.mark.parametrize("ip", ["192.0.2.10", "2001:db8:1::10", "fe80::10"])
@@ -36,3 +47,34 @@ def test_a_device_can_use_several_addresses() -> None:
     for n in range(3):
         lab.see(packet(ALICE, "192.0.2.10", at=n), packet(ALICE, "2001:db8:1::10", at=n))
     assert lab.bindings(ALICE) == {"192.0.2.10": "traffic", "2001:db8:1::10": "traffic"}
+
+
+def test_arp_is_better_than_traffic_and_stays() -> None:
+    lab = Lab()
+    lab.see(packet(ALICE, "192.0.2.10"), arp(ALICE, "192.0.2.10", at=1), packet(ALICE, "192.0.2.10", at=2))
+    assert lab.bindings(ALICE) == {"192.0.2.10": "arp"}
+    assert lab.asset(ALICE).addresses["192.0.2.10"].last_seen == START + 2
+
+
+def test_arp_speaking_for_another_device_binds_nothing() -> None:
+    lab = Lab()
+    lab.see(packet(BOB), arp(ALICE, "192.0.2.10", claimed=BOB), arp(ALICE, "0.0.0.0"), arp(ALICE, "10.0.0.1"))
+    assert lab.bindings(ALICE) == {} and lab.bindings(BOB) == {}
+
+
+def test_neighbor_solicitation_binds_the_asking_address() -> None:
+    lab = Lab()
+    lab.see(ndp(ALICE, "2001:db8:1::10", "2001:db8:1::1", ndp_source_lladdr=ALICE, ndp_lladdr=ALICE))
+    assert lab.bindings(ALICE) == {"2001:db8:1::10": "ndp"}
+
+
+def test_neighbor_advertisement_binds_the_announced_address() -> None:
+    lab = Lab()
+    lab.see(ndp(ALICE, "fe80::10", "2001:db8:1::10", ndp_lladdr=ALICE))
+    assert lab.bindings(ALICE) == {"2001:db8:1::10": "ndp", "fe80::10": "traffic"}
+
+
+def test_neighbor_discovery_naming_another_mac_or_none_is_plain_traffic() -> None:
+    lab = Lab()
+    lab.see(ndp(ALICE, "fe80::10", "2001:db8:1::10", ndp_lladdr=BOB), ndp(ALICE, "fe80::10", "2001:db8:1::10"))
+    assert lab.bindings(ALICE) == {"fe80::10": "traffic"}
