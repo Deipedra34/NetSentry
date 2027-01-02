@@ -4,9 +4,9 @@ The functions take a connection, so that a flush is one transaction."""
 from __future__ import annotations
 
 import sqlite3
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from src.assets.models import Asset, epoch, iso
+from src.assets.models import Address, Asset, epoch, iso
 
 # what the inventory observes; the writer touches nothing else of a row
 # that exists, so it can't undo what a person just changed
@@ -58,6 +58,36 @@ def get_asset(conn: sqlite3.Connection, asset_id: int) -> Optional[Asset]:
     return asset_from_row(row) if row else None
 
 
+def save_addresses(
+    conn: sqlite3.Connection, asset_id: int, addresses: Iterable[Address], removed: Iterable[str] = ()
+) -> None:
+    """Writes the given addresses of a device and deletes the removed ones."""
+    conn.executemany(
+        "DELETE FROM asset_addresses WHERE asset_id = ? AND ip = ?", [(asset_id, ip) for ip in removed]
+    )
+    conn.executemany(
+        "INSERT INTO asset_addresses (asset_id, ip, source, first_seen, last_seen, conflict) VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT (asset_id, ip) DO UPDATE SET source = excluded.source, last_seen = excluded.last_seen, "
+        "conflict = excluded.conflict",
+        [(asset_id, a.ip, a.source, iso(a.first_seen), iso(a.last_seen), a.conflict) for a in addresses],
+    )
+
+
+def _address(row: sqlite3.Row) -> Address:
+    return Address(row["ip"], row["source"], epoch(row["first_seen"]), epoch(row["last_seen"]), bool(row["conflict"]))
+
+
+def fill_details(conn: sqlite3.Connection, assets: List[Asset]) -> List[Asset]:
+    """Adds their addresses to devices read from the database."""
+    by_id: Dict[Any, Asset] = {asset.id: asset for asset in assets}
+    # one query for the page of a list, one for everything at start
+    where, ids = ("", []) if len(assets) > 500 else (f" WHERE asset_id IN ({', '.join('?' for _ in by_id)})", [*by_id])
+    for row in conn.execute(f"SELECT * FROM asset_addresses{where}", ids):
+        if row["asset_id"] in by_id:
+            by_id[row["asset_id"]].addresses[row["ip"]] = _address(row)
+    return assets
+
+
 def load_assets(conn: sqlite3.Connection) -> List[Asset]:
-    """Every device, oldest first."""
-    return [asset_from_row(row) for row in conn.execute("SELECT * FROM assets ORDER BY id")]
+    """Every device with its addresses, oldest first."""
+    return fill_details(conn, [asset_from_row(row) for row in conn.execute("SELECT * FROM assets ORDER BY id")])
