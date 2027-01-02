@@ -54,6 +54,10 @@ syslog collector as RFC 5424 syslog, CEF or JSON (see
 Events of the same attacker are grouped into scored incidents with a
 timeline (see [Incident Correlation](#incident-correlation)).
 
+NetSentry also keeps a list of the devices on the monitored segment,
+without ever sending a packet, and raises an event for a new one and for
+MAC floods (see [Device Discovery](#device-discovery)).
+
 You can add detectors of your own as small Python plugins, off by default
 (see [Plugins](#plugins)).
 
@@ -214,6 +218,16 @@ netsentry/
 │   │   ├── rebuild.py            # Recomputing incidents from stored events
 │   │   ├── analyst.py            # Status and notes, audited
 │   │   └── web.py, cli.py        # Pages and API; the incident commands
+│   ├── assets/                   # Device inventory (see "Device Discovery")
+│   │   ├── networks.py, mac.py   # What is local; MAC addresses
+│   │   ├── inventory.py          # Packets -> devices, bounded
+│   │   ├── os_hints.py           # OS guesses, with os_signatures.yaml
+│   │   ├── events.py             # NEW_DEVICE and MAC_FLOODING
+│   │   ├── store.py, models.py   # The device tables
+│   │   ├── service.py            # Engine hook; one writer per database
+│   │   ├── admin.py, context.py  # State, label and note; names next to addresses
+│   │   ├── oui.py, oui_update.py # Vendor names, and the --update-oui download
+│   │   └── web.py, cli.py, export.py  # Pages and API; the device commands; CSV
 │   ├── block_management.py       # Manual block/unblock, safety rules, audit log
 │   ├── web.py                    # Flask app, JSON API, login, self-signed TLS setup
 │   └── templates/
@@ -224,8 +238,11 @@ netsentry/
 │       ├── blocks.html            # Blocked IPs management (active, history, audit log)
 │       ├── incidents.html         # Incident list
 │       ├── incident.html          # One incident
+│       ├── devices.html           # Device list
+│       ├── device.html            # One device
 │       └── setup_required.html    # Shown until the first admin exists
 ├── data/
+│   ├── oui.csv                   # IEEE vendor registry (not shipped, see "Device Discovery")
 │   ├── ja3_blocklist.txt         # User-supplied JA3 threat intel (empty by default)
 │   ├── ml_model.joblib           # Trained MLAnomalyDetector model (not shipped, see below)
 │   ├── secret_key                # Session signing key (created on first start, not shipped)
@@ -673,6 +690,12 @@ python main.py --help
 --set-incident-status ID STATUS
                         Set new, acknowledged, resolved or false_positive
 --rebuild-incidents     Recompute every incident from the stored events (stop NetSentry first)
+--list-devices          List devices, last seen first (with --state STATE, --limit N)
+--show-device MAC       Show everything known about a device
+--approve-device MAC    Approve a device, on every segment it was seen on
+--approve-all-devices   Approve every unknown device
+--export-devices PATH   Write every device to a new CSV file
+--update-oui            Download the IEEE vendor registry to assets.oui_paths (uses the network)
 --siem-test             Send a synthetic test event to every SIEM destination and exit (no capture)
 --notify-test           Send a test notification to every enabled channel and exit (no capture)
 --list-plugins          List configured plugins and unlisted plugin files, without importing any
@@ -1837,6 +1860,81 @@ After upgrading, only new events are correlated until you run
 **More:** [docs/incidents.md](docs/incidents.md) has every setting, the
 API, the scoring table and all limits;
 [docs/incidents-design.md](docs/incidents-design.md) the design.
+
+---
+
+## Device Discovery
+
+NetSentry lists the devices on the network segment it monitors, with
+their addresses, vendor, services and when they were last there, and
+raises an event when an unknown one appears. It is **passive**: it learns
+from the packets it captures anyway and never sends any. It is on by
+default. Use it only on networks you own or are authorized to monitor.
+
+- **Learning first:** for 24 hours every device on a segment is the
+  baseline and approved silently. An intruder who is already there is in
+  it, so look through the list once.
+- **Then events:** a new device is `unknown` and raises one `NEW_DEVICE`
+  event. Approve it, or mark it `ignored`.
+- **MAC floods:** more than 30 new MAC addresses within a minute raise
+  one `MAC_FLOODING` event, and the excess is counted, not stored.
+- **Devices page:** search, filters, CSV download, and a page per device
+  with its services, events, label, note and audit log. Events and
+  incidents show the label or vendor of a known address.
+- **Never blocks:** neither event leads to an automatic block.
+
+```yaml
+assets:
+  enabled: true
+  learning_hours: 24
+  local_networks: []          # empty = the interface's own networks
+  alert_on_new_device: true
+  alert_on_randomized_mac: false
+  oui_paths: [data/oui.csv]
+  collect_hostnames: false    # device names often contain a person's name
+```
+
+```bash
+python main.py --list-devices --state unknown
+python main.py --show-device 00:11:22:33:44:55
+python main.py --approve-device 00:11:22:33:44:55
+python main.py --export-devices devices.csv
+```
+
+### Vendor names
+
+No vendor data ships with NetSentry. Get the IEEE's registry with
+
+```bash
+python main.py --update-oui   # the only device command that uses the network
+```
+
+or download <https://standards-oui.ieee.org/oui/oui.csv> yourself and save
+it as `data/oui.csv`. Then restart NetSentry. Without it, devices show as
+"unknown vendor".
+
+### API
+
+| Endpoint | |
+|---|---|
+| `GET /api/devices`, `/api/devices/summary`, `/api/devices/<id>`, `/api/devices.csv` | viewer or admin |
+| `POST /api/devices/<id>/state`, `/label`, `/note`, and `/api/devices/approve-all` | admin, with the CSRF token |
+
+### Limits and privacy
+
+- **Approved is a note to yourself, not authentication.** MAC addresses
+  are easily cloned.
+- It sees only the monitored segment (on a switched network: what a
+  mirrored port shows) and never a device that sends nothing.
+- Phones with randomized MAC addresses look like several devices; they
+  raise no event by default.
+- OS hints are guesses, and used for nothing but display.
+- The inventory can't be rebuilt from the stored events.
+- It shows who was there and when. Host names are collected only if you
+  turn it on, and nothing leaves the machine except in events.
+
+**More:** [docs/assets.md](docs/assets.md) has every setting, the API and
+all limits; [docs/assets-design.md](docs/assets-design.md) the design.
 
 ---
 
