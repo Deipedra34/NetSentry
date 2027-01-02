@@ -3,6 +3,7 @@ src/web.py when assets.enabled is on)."""
 
 from __future__ import annotations
 
+import io
 import logging
 import secrets
 import time
@@ -10,9 +11,10 @@ from datetime import datetime, timezone
 from functools import wraps
 from typing import Any, Callable, Dict, Optional, Tuple
 
-from flask import Flask, g, jsonify, request
+from flask import Flask, Response, g, jsonify, request
 
 from src.assets import admin, store
+from src.assets.export import write_csv
 from src.assets.models import ROLES, STATES, Asset
 from src.assets.store import SORTS, AssetFilter
 from src.auth import CSRF_HEADER, admin_required, login_required
@@ -220,3 +222,20 @@ def init_assets(
         if field("confirm") is not True:
             raise ValueError("confirm must be true to approve every unknown device")
         return jsonify({"approved": admin.approve_all(database, actor())})
+
+    @app.route("/api/devices.csv")
+    @login_required
+    def api_devices_csv() -> Any:
+        """Every device the filters of /api/devices match, as a download."""
+        try:
+            filters, sort = _filters(), _choice("sort") or "last_seen"
+        except BadParameter as exc:
+            return jsonify({"error": str(exc)}), 400
+        with database.transaction() as conn:
+            assets, _ = store.list_assets(conn, filters, online_since(), limit=None, sort=sort)
+        output = io.StringIO()
+        write_csv(assets, output)
+        return Response(output.getvalue(), content_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": "attachment; filename=netsentry-devices.csv",
+            "X-Content-Type-Options": "nosniff",
+        })
