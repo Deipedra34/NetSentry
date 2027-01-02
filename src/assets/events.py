@@ -24,8 +24,10 @@ def vendor_text(asset: Asset) -> str:
 
 def new_device_event(asset: Asset, now: float, severity: str, include_hostname: bool) -> Event:
     """A device nobody approved, with its latest address when known."""
-    addresses = asset.recent_addresses()
-    ip: Optional[str] = addresses[0].ip if addresses else None
+    addresses = [address.ip for address in asset.recent_addresses()]
+    # a link-local address says the least about a device
+    addresses.sort(key=lambda ip: ip.startswith("fe80:"))
+    ip: Optional[str] = addresses[0] if addresses else None
     details = f"New device: MAC {asset.mac} on {asset.segment}, {vendor_text(asset)}, " + (
         f"IP {ip}" if ip else "no IP address seen yet"
     )

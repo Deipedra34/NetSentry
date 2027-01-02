@@ -13,7 +13,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 from src.addresses import aggregation_prefix, parse_address
 from src.assets import store
 from src.assets.mac import device_mac, is_randomized
-from src.assets.models import APPROVED, LEARNING, Address, Asset, Service
+from src.assets.models import APPROVED, LEARNING, UNKNOWN, Address, Asset, Service
 from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
 from src.assets.os_hints import LOW, MEDIUM, load_signatures, os_hint
 from src.assets.oui import OuiTable
@@ -37,6 +37,8 @@ GATEWAY_REMOTE_SOURCES = 10
 GATEWAY_WINDOW_SECONDS = 300.0
 # of hostnames and vendor classes
 MAX_NAME_LENGTH = 64
+# how long the alert about a new device waits for its IP address
+ADDRESS_WAIT_SECONDS = 10.0
 MAX_REFUSED = 10_000
 # the warning about refused devices is logged at most this often
 WARNING_SECONDS = 60.0
@@ -114,6 +116,10 @@ class Inventory:
         # how many different MACs were refused
         self.refused_count = 0
         self._warned: Optional[float] = None
+        # new devices nobody was told about yet -> when to stop waiting for
+        # an IP address to show
+        self._pending: List[Tuple[Device, float]] = []
+        self._next_check = 0.0
         # the devices of earlier runs, until their segment is seen again
         self._stored: Dict[str, List[Asset]] = {}
         for asset in known:
@@ -140,6 +146,7 @@ class Inventory:
         device.saved_ips = set(asset.addresses)
         for ip in asset.addresses:
             segment.owners.setdefault(ip, []).append(device)
+        self._announce_later(device, asset.last_seen)
 
     def observe(self, packet: PacketInfo) -> Optional[Device]:
         """Takes one packet in. Returns the device that sent it, None if it
@@ -382,6 +389,7 @@ class Inventory:
             # what is there when NetSentry arrives is the baseline, not news
             asset.state, asset.approved_by = APPROVED, LEARNING
         device = segment.devices[mac] = Device(asset)
+        self._announce_later(device, now)
         segment.added.append(now)
         if mac in segment.refused:
             del segment.refused[mac]
@@ -389,6 +397,36 @@ class Inventory:
             segment.new_macs.append(now)
         self.device_count += 1
         return device
+
+    def _announce_later(self, device: Device, now: float) -> None:
+        """Queues the device's one alert, unless there is a reason for none."""
+        asset = device.asset
+        if asset.announced:
+            return
+        if asset.state != UNKNOWN or not self.settings.alert_on_new_device or (
+            asset.randomized and not self.settings.alert_on_randomized_mac
+        ):
+            asset.announced = True
+            return
+        self._pending.append((device, now + ADDRESS_WAIT_SECONDS))
+
+    def unannounced(self, now: float) -> List[Asset]:
+        """The new devices to tell about now: those whose address is known,
+        or that showed none for a while. Each is returned once."""
+        if not self._pending or now < self._next_check:
+            return []
+        self._next_check = now + 1
+        due: List[Asset] = []
+        waiting: List[Tuple[Device, float]] = []
+        for device, deadline in self._pending:
+            if now >= deadline or any(not ip.startswith("fe80:") for ip in device.asset.addresses):
+                device.asset.announced = True
+                self._touch(device)
+                due.append(device.asset)
+            else:
+                waiting.append((device, deadline))
+        self._pending = waiting
+        return due
 
     def flush(self, database: Database) -> int:
         """Writes what changed since the last flush, in one transaction;

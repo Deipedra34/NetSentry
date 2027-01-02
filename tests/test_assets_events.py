@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from typing import Any, Iterator, List, Tuple
+
 import pytest
 
 from src.assets.events import mac_flooding_event, new_device_event
 from src.assets.models import Address, Asset
+from src.assets.service import AssetService
+from src.config import AssetsConfig, Config
+from src.database import Database, Event
 from src.incidents.actors import actor_key, describe
-from tests.assets_helpers import ALICE, BOB, PHONE, START
+from src.packet_info import PacketInfo
+from tests.assets_helpers import ALICE, BOB, PHONE, START, lookup, packet
 
 
 def device(**fields: object) -> Asset:
@@ -44,3 +50,93 @@ def test_the_actor_of_a_mac_flood_is_the_segment(segment: str) -> None:
     key = actor_key(event.event_type, event.source_ip, event.details)
     assert key == f"segment:{segment}" and describe(key) == f"segment {segment}"
     assert actor_key(event.event_type, event.source_ip, "something else") == "unknown"
+
+
+class Watch:
+    """A service past its learning phase, and the events it raised."""
+
+    def __init__(self, database: Database, whitelist: Tuple[str, ...] = (), **settings: Any) -> None:
+        self.now = START
+        settings = {"learning_hours": 0, "oui_paths": [], **settings}
+        config = Config(assets=AssetsConfig(**settings), whitelist=list(whitelist))
+        self.service = AssetService(database, config, lambda: self.now, lookup)
+        self.events: List[Event] = []
+
+    def see(self, *packets: PacketInfo) -> None:
+        for one in packets:
+            self.now = one.timestamp
+            self.events += self.service.observe(one)
+
+
+@pytest.fixture
+def database() -> Iterator[Database]:
+    with Database(":memory:") as opened:
+        yield opened
+
+
+def test_a_new_device_is_announced_once(database: Database) -> None:
+    watch = Watch(database, new_device_severity="high")
+    watch.see(*(packet(ALICE, "192.0.2.10", at=n) for n in range(0, 100, 5)))
+    assert [(e.event_type, e.source_ip, e.severity, e.mac) for e in watch.events] == [
+        ("NEW_DEVICE", "192.0.2.10", "high", ALICE)
+    ]
+    watch.service.close()
+    again = Watch(database)
+    again.see(*(packet(ALICE, "192.0.2.11", at=n) for n in range(200, 300, 5)))
+    assert again.events == []
+
+
+def test_the_alert_waits_a_little_for_an_address(database: Database) -> None:
+    watch = Watch(database)
+    watch.see(packet(ALICE), packet(ALICE, "fe80::a", at=1), packet(BOB, "192.0.2.11", at=2))
+    assert [e.mac for e in watch.events] == [BOB]
+    watch.see(packet(ALICE, "192.0.2.10", at=4), packet(ALICE, "fe80::a", at=5))
+    assert watch.events[-1].source_ip == "192.0.2.10"
+
+
+def test_a_device_without_an_address_is_announced_all_the_same(database: Database) -> None:
+    watch = Watch(database)
+    watch.see(packet(ALICE), packet(ALICE, at=9))
+    assert watch.events == []
+    watch.see(packet(BOB, at=11))  # anyone's packet will do
+    assert [(e.mac, e.source_ip) for e in watch.events] == [(ALICE, "0.0.0.0")]
+
+
+@pytest.mark.parametrize("settings", [
+    {"learning_hours": 24}, {"alert_on_new_device": False}, {"whitelist": ("192.0.2.0/28",)},
+])
+def test_no_alert(database: Database, settings: Any) -> None:
+    watch = Watch(database, **settings)
+    watch.see(*(packet(ALICE, "192.0.2.10", at=n) for n in range(30)))
+    assert watch.events == []
+
+
+def test_randomized_addresses_only_when_asked(database: Database) -> None:
+    quiet = Watch(database)
+    quiet.see(packet(PHONE, "192.0.2.12"), packet(PHONE, "192.0.2.12", at=20))
+    assert quiet.events == []
+    with Database(":memory:") as other:
+        loud = Watch(other, alert_on_randomized_mac=True)
+        loud.see(packet(PHONE, "192.0.2.12"))
+        assert "randomized address" in loud.events[0].details
+
+
+@pytest.mark.parametrize("state, alerts", [("approved", 0), ("ignored", 0), ("unknown", 1)])
+def test_a_device_reviewed_while_it_waits(database: Database, state: str, alerts: int) -> None:
+    watch = Watch(database, flush_interval_seconds=1)
+    watch.see(packet(ALICE), packet(ALICE, at=2))
+    with database.transaction() as conn:
+        assert conn.execute("UPDATE assets SET state = ?", (state,)).rowcount == 1
+    watch.see(packet(ALICE, at=12))
+    assert len(watch.events) == alerts
+    with database.transaction() as conn:  # and the writer didn't change it back
+        assert conn.execute("SELECT state FROM assets").fetchone()[0] == state
+
+
+def test_the_host_name_is_only_in_the_alert_when_asked(database: Database) -> None:
+    names = {"dhcp_chaddr": ALICE, "dhcp_hostname": "tv", "dhcp_message_type": "REQUEST"}
+    for include in (False, True):
+        with Database(":memory:") as own:
+            watch = Watch(own, collect_hostnames=True, include_hostname_in_alerts=include)
+            watch.see(packet(ALICE, "192.0.2.10", **names))
+            assert ('calls itself "tv"' in watch.events[0].details) is include

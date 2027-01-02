@@ -9,14 +9,17 @@ import logging
 import threading
 import time
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Callable, List, Optional
 
+from src.addresses import in_networks, parse_networks
 from src.assets import store
+from src.assets.events import new_device_event
 from src.assets.inventory import Inventory
+from src.assets.models import UNKNOWN, Asset
 from src.assets.networks import InterfaceNetworks
 from src.assets.oui import load_oui
 from src.config import Config
-from src.database import Database
+from src.database import Database, Event
 from src.incidents.lease import CorrelatorLease
 from src.packet_info import InterfaceInfo, PacketInfo
 from src.sniffer import interface_info
@@ -46,6 +49,7 @@ class AssetService:
         # several capture threads call observe()
         self._lock = threading.Lock()
         self._networks = InterfaceNetworks(self.settings.local_networks, interfaces)
+        self._whitelist = parse_networks(config.whitelist)
         self._oui = load_oui(self.settings.oui_paths)
         self._inventory: Optional[Inventory] = None
         self._waiting = False
@@ -58,17 +62,34 @@ class AssetService:
         """True while this process is the one that writes the inventory."""
         return self._inventory is not None
 
-    def observe(self, packet: PacketInfo) -> None:
-        """Takes one packet in, and does whatever is due."""
+    def observe(self, packet: PacketInfo) -> List[Event]:
+        """Takes one packet in, and does whatever is due. Returns the
+        events to raise, nearly always none."""
         with self._lock:
             now = self.clock()
             if now >= self._next_lease:
                 self._renew(now)
             if self._inventory is None:
-                return
+                return []
             self._inventory.observe(packet)
+            events = [
+                new_device_event(
+                    asset, packet.timestamp, self.settings.new_device_severity,
+                    self.settings.include_hostname_in_alerts,
+                )
+                for asset in self._inventory.unannounced(packet.timestamp) if self._is_news(asset)
+            ]
             if now >= self._next_flush:
                 self._flush(self._inventory, now)
+            return events
+
+    def _is_news(self, asset: Asset) -> bool:
+        """Not for a whitelisted address, nor if someone approved or
+        ignored the device while it was waiting for an address."""
+        if any(in_networks(ip, self._whitelist) for ip in asset.addresses):
+            return False
+        with self.database.transaction() as conn:
+            return store.current_state(conn, asset.segment, asset.mac) in (None, UNKNOWN)
 
     def _renew(self, now: float) -> None:
         self._next_lease = now + LEASE_INTERVAL

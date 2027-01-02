@@ -123,3 +123,9 @@ def mark_stale(conn: sqlite3.Connection, before: float) -> int:
     return conn.execute(
         "UPDATE assets SET stale = 1 WHERE stale = 0 AND last_seen < ?", (iso(before),)
     ).rowcount
+
+
+def current_state(conn: sqlite3.Connection, segment: str, mac: str) -> Optional[str]:
+    """The state in the database, which a person may just have changed."""
+    row = conn.execute("SELECT state FROM assets WHERE segment = ? AND mac = ?", (segment, mac)).fetchone()
+    return str(row[0]) if row else None
