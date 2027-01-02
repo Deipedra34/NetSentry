@@ -103,3 +103,24 @@ def test_nothing_can_be_deleted(database: Database) -> None:
     app, headers = local_app(database)
     for path in ("/api/devices", "/api/devices/2", "/api/devices/2/state"):
         assert app.test_client().delete(path, headers=headers).status_code == 405
+
+
+def test_approving_everything_needs_a_confirmation(database: Database) -> None:
+    app, headers = local_app(database)
+    client = app.test_client()
+    for body in ({}, {"confirm": False}, {"confirm": "true"}, {"confirm": 1}, {"confirm": True, "state": "x"}):
+        assert client.post("/api/devices/approve-all", json=body, headers=headers).status_code == 400
+    assert asset(database).state == "unknown"
+    response = client.post("/api/devices/approve-all", json={"confirm": True}, headers=headers)
+    assert response.json == {"approved": 1}
+    assert asset(database).state == "approved" and asset(database, 3).state == "ignored"
+    assert actions(database) == [("local", "approve_all")]
+
+
+def test_approving_everything_is_for_admins(database: Database, tmp_path: Path) -> None:
+    add_user(database, "viewer", role="viewer")
+    client = make_app(database, tmp_path).test_client()
+    login(client, "viewer")
+    headers = {"X-CSRF-Token": csrf_from_session(client)}
+    response = client.post("/api/devices/approve-all", json={"confirm": True}, headers=headers)
+    assert response.status_code == 403 and asset(database).state == "unknown"

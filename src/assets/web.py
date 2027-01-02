@@ -211,3 +211,12 @@ def init_assets(
     def api_device_note(asset_id: int) -> Any:
         """Replaces the note: JSON {"note"}; empty clears it."""
         return jsonify(admin.set_note(database, asset_id, field("note"), actor()).to_dict())
+
+    @app.route("/api/devices/approve-all", methods=["POST"])
+    @write_endpoint
+    def api_devices_approve_all() -> Any:
+        """Approves every unknown device: JSON {"confirm": true}, so that
+        it never happens by accident."""
+        if field("confirm") is not True:
+            raise ValueError("confirm must be true to approve every unknown device")
+        return jsonify({"approved": admin.approve_all(database, actor())})
