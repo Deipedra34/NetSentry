@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
 
 from src.assets import oui
-from src.assets.oui import OuiError, OuiTable, parse_registry, read_registry
+from src.assets.oui import OuiError, OuiTable, load_oui, parse_registry, read_registry
 
 HEADER = "Registry,Assignment,Organization Name,Organization Address"
 LARGE = f"""{HEADER}
@@ -75,3 +76,23 @@ def test_randomized_macs_have_no_vendor() -> None:
 
 def test_empty_table_knows_nothing() -> None:
     assert OuiTable().lookup("00:11:aa:00:00:01") is None
+
+
+def test_load_merges_files_and_skips_broken_ones(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    (tmp_path / "oui.csv").write_text(LARGE, encoding="utf-8")
+    (tmp_path / "mam.csv").write_text(f"{HEADER}\nMA-M,0011AA1,Medium,x\n", encoding="utf-8")
+    (tmp_path / "bad.csv").write_text("hello", encoding="utf-8")
+    names = ("oui.csv", "mam.csv", "bad.csv", "missing.csv")
+    with caplog.at_level(logging.INFO, logger="netsentry.assets"):
+        table = load_oui(str(tmp_path / name) for name in names)
+    assert table.lookup("00:11:aa:1f:00:00") == "Medium"
+    assert table.lookup("00:11:aa:2f:00:00") == "Example Large Inc"
+    assert [record.levelname for record in caplog.records] == ["WARNING"]
+    assert "bad.csv" in caplog.text
+
+
+def test_without_data_one_hint_is_logged(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger="netsentry.assets"):
+        table = load_oui([str(tmp_path / "a.csv"), str(tmp_path / "b.csv")])
+    assert len(table) == 0
+    assert len(caplog.records) == 1 and "--update-oui" in caplog.text

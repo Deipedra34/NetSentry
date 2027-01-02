@@ -85,3 +85,22 @@ class OuiTable:
             if vendor is not None:
                 return vendor
         return None
+
+
+def load_oui(paths: Iterable[str]) -> OuiTable:
+    """The vendors of every readable file in paths. A missing or broken
+    file is left out, with one line in the log; with no data at all every
+    vendor is unknown, and a hint says how to get some."""
+    table = OuiTable()
+    for name in paths:
+        path = Path(name)
+        if not path.is_file():
+            continue
+        try:
+            table.add(read_registry(path))
+        except (OSError, OuiError) as exc:
+            logger.warning("Ignoring the vendor file %s: %s", path, exc)
+    if not len(table):
+        logger.info("No MAC vendor data found, so device vendors are unknown. Run --update-oui to download the "
+                    "IEEE registry (README.md 'Device Discovery')")
+    return table
