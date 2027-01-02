@@ -111,3 +111,31 @@ def test_no_os_hint_from_others_or_when_turned_off() -> None:
     off = Lab(os_hints=False)
     off.see(syn(ALICE, "192.0.2.10", 64240, **LINUX))
     assert off.asset(ALICE).os_signature is None
+
+
+def dhcp(mac: str, hostname: str, **fields: Any) -> PacketInfo:
+    values = {"dhcp_chaddr": mac, "dhcp_vendor_class": "MSFT 5.0", **fields}
+    return packet(mac, "0.0.0.0", src_port=68, dhcp_message_type="REQUEST", dhcp_hostname=hostname, **values)
+
+
+def test_names_are_only_collected_when_asked() -> None:
+    off, on = Lab(), Lab(collect_hostnames=True)
+    for lab in (off, on):
+        lab.see(dhcp(ALICE, "alices-laptop"))
+    assert (off.asset(ALICE).hostname, off.asset(ALICE).vendor_class) == (None, None)
+    assert (on.asset(ALICE).hostname, on.asset(ALICE).vendor_class) == ("alices-laptop", "MSFT 5.0")
+
+
+def test_hostile_names_are_cleaned() -> None:
+    lab = Lab(collect_hostnames=True)
+    lab.see(dhcp(ALICE, "a\x00b\x1b[31m\r\nX-Evil: 1\u202e [GeoIP: Nowhere]" + "z" * 200))
+    name = lab.asset(ALICE).hostname
+    assert name is not None and name.startswith("a b (31m X-Evil: 1 (GeoIP: Nowhere)z") and len(name) == 64
+    lab.see(dhcp(ALICE, "\x00\x01"))
+    assert lab.asset(ALICE).hostname == name
+
+
+def test_a_device_can_not_name_another() -> None:
+    lab = Lab(collect_hostnames=True)
+    lab.see(packet(BOB), dhcp(ALICE, "evil", dhcp_chaddr=BOB))
+    assert lab.asset(BOB).hostname is None and lab.asset(ALICE).hostname is None

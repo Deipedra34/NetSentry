@@ -17,6 +17,7 @@ from src.assets.models import APPROVED, LEARNING, Address, Asset, Service
 from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
 from src.assets.os_hints import LOW, MEDIUM, load_signatures, os_hint
 from src.assets.oui import OuiTable
+from src.block_management import printable
 from src.config import AssetsConfig
 from src.database import Database
 from src.packet_info import PacketInfo
@@ -34,9 +35,18 @@ ROUTER_ADVERTISEMENT = 134  # ICMPv6 type
 # this many different remote sources within the window make a gateway
 GATEWAY_REMOTE_SOURCES = 10
 GATEWAY_WINDOW_SECONDS = 300.0
+# of hostnames and vendor classes
+MAX_NAME_LENGTH = 64
 MAX_REFUSED = 10_000
 # the warning about refused devices is logged at most this often
 WARNING_SECONDS = 60.0
+
+
+def clean_name(text: str) -> str:
+    """A name from the network without control or invisible characters,
+    and without square brackets, which would look like the [GeoIP ...] and
+    [Threat intel ...] notes NetSentry itself adds to event details."""
+    return printable(text.replace("[", "(").replace("]", ")"), MAX_NAME_LENGTH)
 
 
 class Device:
@@ -206,10 +216,21 @@ class Inventory:
         is a device already seen: an ACK alone doesn't make one."""
         if packet.src_port == 67 and packet.dhcp_message_type in ("OFFER", "ACK"):
             device.asset.is_dhcp_server = True
+        if self.settings.collect_hostnames and device_mac(packet.dhcp_chaddr) == device.asset.mac:
+            self._note_names(device.asset, packet)
         if packet.dhcp_message_type == "ACK" and packet.src_port == 67 and packet.dhcp_yiaddr is not None:
             client = segment.devices.get(device_mac(packet.dhcp_chaddr) or "")
             if client is not None:
                 self._bind(segment, client, packet.dhcp_yiaddr, "dhcp", packet.timestamp)
+
+    @staticmethod
+    def _note_names(asset: Asset, packet: PacketInfo) -> None:
+        """What a DHCP client calls itself. Only its own messages count,
+        and the text is cleaned: anyone can send anything here."""
+        if packet.dhcp_hostname:
+            asset.hostname = clean_name(packet.dhcp_hostname) or asset.hostname
+        if packet.dhcp_vendor_class:
+            asset.vendor_class = clean_name(packet.dhcp_vendor_class) or asset.vendor_class
 
     def _bind_sender(self, segment: Segment, device: Device, packet: PacketInfo, ip: str) -> None:
         """Binds the packet's source address to the device that sent it.
