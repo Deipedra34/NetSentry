@@ -365,6 +365,76 @@ CREATE TABLE IF NOT EXISTS incident_lease (
     holder TEXT NOT NULL,
     expires_at TEXT NOT NULL
 );
+
+-- the device inventory (src/assets/): built from packets, not events, so
+-- it can't be rebuilt from the tables above
+CREATE TABLE IF NOT EXISTS assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    segment TEXT NOT NULL,
+    mac TEXT NOT NULL,
+    randomized INTEGER NOT NULL DEFAULT 0,
+    vendor TEXT,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'unknown' CHECK (state IN ('unknown', 'approved', 'ignored')),
+    approved_by TEXT,
+    label TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    is_gateway INTEGER NOT NULL DEFAULT 0,
+    is_dhcp_server INTEGER NOT NULL DEFAULT 0,
+    is_dns_server INTEGER NOT NULL DEFAULT 0,
+    os_hint TEXT,
+    os_confidence TEXT,
+    os_signature TEXT,
+    hostname TEXT,
+    vendor_class TEXT,
+    stale INTEGER NOT NULL DEFAULT 0,
+    -- whether its one NEW_DEVICE event was raised
+    announced INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (segment, mac)
+);
+CREATE INDEX IF NOT EXISTS idx_assets_mac ON assets (mac);
+CREATE INDEX IF NOT EXISTS idx_assets_state ON assets (state);
+CREATE INDEX IF NOT EXISTS idx_assets_last_seen ON assets (last_seen);
+
+CREATE TABLE IF NOT EXISTS asset_addresses (
+    asset_id INTEGER NOT NULL,
+    ip TEXT NOT NULL,
+    source TEXT NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    conflict INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (asset_id, ip)
+);
+CREATE INDEX IF NOT EXISTS idx_asset_addresses_ip ON asset_addresses (ip);
+
+CREATE TABLE IF NOT EXISTS asset_services (
+    asset_id INTEGER NOT NULL,
+    protocol TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (asset_id, protocol, port)
+);
+
+-- when learning started on each segment
+CREATE TABLE IF NOT EXISTS asset_segments (
+    segment TEXT PRIMARY KEY,
+    first_seen TEXT NOT NULL
+);
+
+-- state, label and note changes, append-only
+CREATE TABLE IF NOT EXISTS asset_audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '',
+    result TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_asset_audit_target ON asset_audit (target);
 """
 
 _USER_COLUMNS = "id, username, password_hash, role, created_at, last_login_at, disabled"
