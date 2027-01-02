@@ -4,9 +4,10 @@ The functions take a connection, so that a flush is one transaction."""
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from src.assets.models import Address, Asset, Service, epoch, iso
+from src.assets.models import ROLES, Address, Asset, Service, epoch, iso
 
 # what the inventory observes; the writer touches nothing else of a row
 # that exists, so it can't undo what a person just changed
@@ -129,3 +130,99 @@ def current_state(conn: sqlite3.Connection, segment: str, mac: str) -> Optional[
     """The state in the database, which a person may just have changed."""
     row = conn.execute("SELECT state FROM assets WHERE segment = ? AND mac = ?", (segment, mac)).fetchone()
     return str(row[0]) if row else None
+
+
+@dataclass
+class AssetFilter:
+    """Filters for list_assets(); None means any. Times are epoch seconds;
+    since and until compare the last observation."""
+
+    state: Optional[str] = None
+    online: Optional[bool] = None
+    role: Optional[str] = None
+    vendor: Optional[str] = None
+    interface: Optional[str] = None
+    search: Optional[str] = None
+    since: Optional[float] = None
+    until: Optional[float] = None
+    first_since: Optional[float] = None
+    first_until: Optional[float] = None
+
+
+# ?sort= value -> ORDER BY clause; never built from request text
+SORTS: Dict[str, str] = {
+    "last_seen": "last_seen DESC, id DESC",
+    "first_seen": "first_seen DESC, id DESC",
+    "mac": "mac, segment",
+    "vendor": "vendor IS NULL, vendor COLLATE NOCASE, mac, id",
+    "label": "label = '', label COLLATE NOCASE, mac, id",
+    "state": "CASE state WHEN 'unknown' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, last_seen DESC, id DESC",
+}
+
+
+def _contains(text: str) -> str:
+    """A LIKE pattern for values that contain text, taken literally."""
+    for special in ("\\", "%", "_"):
+        text = text.replace(special, f"\\{special}")
+    return f"%{text}%"
+
+
+def _where(filters: AssetFilter, online_since: float) -> Tuple[str, List[Any]]:
+    clauses: List[str] = []
+    params: List[Any] = []
+
+    def add(clause: str, *values: Any) -> None:
+        clauses.append(clause)
+        params.extend(values)
+
+    if filters.state is not None:
+        add("state = ?", filters.state)
+    if filters.online is not None:
+        add("last_seen >= ?" if filters.online else "last_seen < ?", iso(online_since))
+    if filters.role in ROLES:
+        add(f"is_{filters.role} = 1")
+    if filters.vendor is not None:
+        add("vendor LIKE ? ESCAPE '\\'", _contains(filters.vendor))
+    if filters.interface is not None:
+        # with its VLANs: "eth0" finds "eth0.20" too
+        add("(segment = ? OR substr(segment, 1, ?) = ?)", filters.interface, len(filters.interface) + 1,
+            f"{filters.interface}.")
+    for column, operator, moment in (
+        ("last_seen", ">=", filters.since), ("last_seen", "<=", filters.until),
+        ("first_seen", ">=", filters.first_since), ("first_seen", "<=", filters.first_until),
+    ):
+        if moment is not None:
+            add(f"{column} {operator} ?", iso(moment))
+    if filters.search:
+        pattern = _contains(filters.search)
+        columns = ("vendor", "label", "hostname")
+        add(
+            "(mac LIKE ? ESCAPE '\\' OR " + " OR ".join(f"{column} LIKE ? ESCAPE '\\'" for column in columns)
+            + " OR id IN (SELECT asset_id FROM asset_addresses WHERE ip LIKE ? ESCAPE '\\'))",
+            pattern.replace("-", ":"), *(pattern for _ in columns), pattern,
+        )
+    return (f" WHERE {' AND '.join(clauses)}" if clauses else ""), params
+
+
+def list_assets(
+    conn: sqlite3.Connection, filters: AssetFilter, online_since: float, limit: Optional[int] = 50, offset: int = 0,
+    sort: str = "last_seen",
+) -> Tuple[List[Asset], int]:
+    """A page of the devices that match, with addresses and services, and
+    how many match in all. limit None means every one of them."""
+    where, params = _where(filters, online_since)
+    total = conn.execute(f"SELECT COUNT(*) FROM assets{where}", params).fetchone()[0]
+    rows = conn.execute(
+        f"SELECT * FROM assets{where} ORDER BY {SORTS[sort]} LIMIT ? OFFSET ?",
+        (*params, -1 if limit is None else limit, offset),
+    )
+    return fill_details(conn, [asset_from_row(row) for row in rows]), int(total)
+
+
+def summary(conn: sqlite3.Connection, online_since: float) -> Dict[str, int]:
+    """How many devices there are in all, online, and waiting for review."""
+    row = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(last_seen >= ?), 0), COALESCE(SUM(state = 'unknown'), 0) FROM assets",
+        (iso(online_since),),
+    ).fetchone()
+    return {"total": row[0], "online": row[1], "unknown": row[2]}
