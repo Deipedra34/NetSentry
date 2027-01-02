@@ -138,6 +138,7 @@ class PacketView:
     is_fragment: Optional[bool] = None
     ndp_target: Optional[str] = None
     ndp_lladdr: Optional[str] = None
+    ndp_source_lladdr: Optional[str] = None
     ndp_override: Optional[bool] = None
     ndp_solicited: Optional[bool] = None
     ra_router_lifetime: Optional[int] = None

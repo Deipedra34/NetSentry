@@ -13,7 +13,13 @@ pytest.importorskip("scapy.all")
 
 from scapy.layers.dhcp import BOOTP, DHCP  # noqa: E402
 from scapy.layers.inet import IP, TCP, UDP  # noqa: E402
-from scapy.layers.inet6 import IPv6  # noqa: E402
+from scapy.layers.inet6 import (  # noqa: E402
+    ICMPv6ND_NA,
+    ICMPv6ND_NS,
+    ICMPv6NDOptDstLLAddr,
+    ICMPv6NDOptSrcLLAddr,
+    IPv6,
+)
 from scapy.layers.l2 import ARP, Dot1Q, Ether  # noqa: E402
 
 from src.packet_info import PacketInfo  # noqa: E402
@@ -142,3 +148,11 @@ def test_every_truncation_of_a_dhcp_packet_is_survived() -> None:
 def test_dhcp_vendor_class() -> None:
     assert parse(dhcp("request", ("vendor_class_id", b"MSFT 5.0"))).dhcp_vendor_class == "MSFT 5.0"
     assert parse(dhcp("request")).dhcp_vendor_class is None
+
+
+def test_source_link_layer_address_option() -> None:
+    ip6 = Ether(src=MAC, dst=OTHER) / IPv6(src="2001:db8::1", dst="2001:db8::2")
+    asking = parse(ip6 / ICMPv6ND_NS(tgt="2001:db8::2") / ICMPv6NDOptSrcLLAddr(lladdr=MAC.upper()))
+    assert asking.ndp_source_lladdr == MAC and asking.ndp_lladdr == MAC
+    answering = parse(ip6 / ICMPv6ND_NA(tgt="2001:db8::1") / ICMPv6NDOptDstLLAddr(lladdr=MAC))
+    assert answering.ndp_source_lladdr is None and answering.ndp_lladdr == MAC

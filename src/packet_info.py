@@ -102,6 +102,8 @@ class PacketInfo:
     # NA override / solicited flags
     ndp_target: Optional[str] = None
     ndp_lladdr: Optional[str] = None
+    # the source link-layer address option alone; ndp_lladdr may be either
+    ndp_source_lladdr: Optional[str] = None
     ndp_override: Optional[bool] = None
     ndp_solicited: Optional[bool] = None
     # Router Advertisement: router lifetime in seconds (0 = "not a default

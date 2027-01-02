@@ -262,6 +262,13 @@ def _parse_ndp(icmp: Any, info: PacketInfo) -> None:
     for _ in range(64):  # a frame can't hold more options than this
         if option is None or not option.fields_desc:
             break
+        # the target option is a subclass of the source one
+        if (
+            info.ndp_source_lladdr is None
+            and isinstance(option, ICMPv6NDOptSrcLLAddr)
+            and not isinstance(option, ICMPv6NDOptDstLLAddr)
+        ):
+            info.ndp_source_lladdr = str(option.lladdr).lower()
         if isinstance(option, (ICMPv6NDOptSrcLLAddr, ICMPv6NDOptDstLLAddr)) and info.ndp_lladdr is None:
             info.ndp_lladdr = str(option.lladdr).lower()
         elif isinstance(option, ICMPv6NDOptPrefixInfo):
