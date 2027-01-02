@@ -144,6 +144,7 @@ class Inventory:
             device = self._add(segment, mac, now)
         if now > device.asset.last_seen:
             device.asset.last_seen = now
+        device.asset.stale = False
         self._touch(device)
         if packet.dhcp_message_type is not None:
             self._dhcp(segment, packet)

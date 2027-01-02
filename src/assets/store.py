@@ -114,3 +114,12 @@ def start_segment(conn: sqlite3.Connection, segment: str, now: float) -> float:
     conn.execute("INSERT OR IGNORE INTO asset_segments (segment, first_seen) VALUES (?, ?)", (segment, iso(now)))
     row = conn.execute("SELECT first_seen FROM asset_segments WHERE segment = ?", (segment,)).fetchone()
     return epoch(row[0])
+
+
+def mark_stale(conn: sqlite3.Connection, before: float) -> int:
+    """Marks the devices last seen before then; returns how many are new
+    to it. Nothing is ever deleted, and the writer clears the mark when a
+    device comes back."""
+    return conn.execute(
+        "UPDATE assets SET stale = 1 WHERE stale = 0 AND last_seen < ?", (iso(before),)
+    ).rowcount

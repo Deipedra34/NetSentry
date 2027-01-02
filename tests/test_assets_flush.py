@@ -10,7 +10,7 @@ import pytest
 from src.assets import store
 from src.assets.models import Asset
 from src.database import Database
-from tests.assets_helpers import ALICE, BOB, Lab, packet
+from tests.assets_helpers import ALICE, BOB, START, Lab, packet
 
 
 @pytest.fixture
@@ -85,3 +85,17 @@ def test_a_restart_continues_with_the_stored_devices(database: Database) -> None
     assert alice.addresses["192.0.2.13"].conflict and bob.addresses["192.0.2.13"].conflict
     assert alice.first_seen == lab.asset(ALICE).first_seen and alice.last_seen > alice.first_seen
     assert bob_elsewhere.segment == "eth1" and again.inventory.device_count == 3
+
+
+def test_silent_devices_become_stale_until_they_come_back(database: Database) -> None:
+    lab = Lab()
+    lab.see(packet(ALICE), packet(BOB, at=500))
+    lab.inventory.flush(database)
+    with database.transaction() as conn:
+        assert store.mark_stale(conn, START + 100) == 1
+        assert store.mark_stale(conn, START + 100) == 0
+    assert [(asset.mac, asset.stale) for asset in saved(database)] == [(ALICE, True), (BOB, False)]
+    for again in (lab, Lab(known=saved(database))):
+        again.see(packet(ALICE, at=1000))
+        again.inventory.flush(database)
+        assert not any(asset.stale for asset in saved(database))
