@@ -39,6 +39,7 @@ from src.siem.dispatcher import SiemForwarder
 from src.threat_intel import ThreatIntelLookup
 
 if TYPE_CHECKING:
+    from src.assets.service import AssetService
     from src.incidents.service import IncidentService
     from src.plugins.host import PluginHost
 
@@ -292,6 +293,7 @@ class DetectionEngine:
         siem: SiemForwarder | None = None,
         plugin_host: Optional[PluginHost] = None,
         incidents: Optional[IncidentService] = None,
+        assets: Optional[AssetService] = None,
     ) -> None:
         # detectors should already be built/configured by build_detectors() before
         # they get here, this class doesn't do any of that itself
@@ -310,6 +312,8 @@ class DetectionEngine:
         self.plugin_host = plugin_host
         # incident correlation (src/incidents/); None when it is disabled
         self.incidents = incidents
+        # the device inventory (src/assets/); None when it is disabled
+        self.assets = assets
         self._packet_count = 0
         self._event_count = 0
 
@@ -366,6 +370,16 @@ class DetectionEngine:
                 tick_events = []
             for event in tick_events:
                 self._dispatch(event, None)
+        if self.assets is not None:
+            # before the whitelist: a whitelisted device is a device too
+            try:
+                asset_events = self.assets.observe(packet)
+            except Exception:  # noqa: BLE001 - inventory failures must not affect capture
+                logger.exception("AssetService raised an exception")
+                asset_events = []
+            for event in asset_events:
+                # a new device's event may be raised on someone else's packet
+                self._dispatch(event, packet if event.mac is not None and event.mac == packet.eth_src else None)
         if self._is_whitelisted(packet.src_ip):
             logger.debug("Skipping detection for whitelisted source IP %s", packet.src_ip)
             return
