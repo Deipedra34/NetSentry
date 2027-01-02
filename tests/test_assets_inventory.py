@@ -104,3 +104,26 @@ def test_a_refused_device_is_counted_once() -> None:
     lab.see(packet(BOB, at=61))  # now there is room; it is not new any more
     assert lab.knows(BOB) and not segment.refused and lab.inventory.refused_count == 1
     assert lab.inventory.new_mac_count(segment, lab.asset(BOB).last_seen) == 0
+
+
+def test_devices_seen_while_learning_are_approved() -> None:
+    lab = Lab(learning_hours=24)
+    lab.see(packet(ALICE), packet(BOB, at=24 * 3600 - 1), packet(PHONE, at=24 * 3600))
+    assert [(lab.asset(mac).state, lab.asset(mac).approved_by) for mac in (ALICE, BOB, PHONE)] == [
+        ("approved", "learning"), ("approved", "learning"), ("unknown", None),
+    ]
+
+
+def test_learning_is_per_segment_and_survives_a_restart() -> None:
+    lab = Lab(learning_hours=24)
+    lab.see(packet(ALICE), packet(BOB, interface="eth1", at=30 * 3600))
+    assert lab.asset(BOB, "eth1").state == "approved"
+    again = Lab(learning_hours=24, started=lab.started)
+    again.see(packet(BOB, at=30 * 3600))
+    assert again.asset(BOB).state == "unknown"
+
+
+def test_learning_can_be_turned_off() -> None:
+    lab = Lab(learning_hours=0)
+    lab.see(packet(ALICE))
+    assert lab.asset(ALICE).state == "unknown"

@@ -13,7 +13,7 @@ from typing import Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 from src.addresses import aggregation_prefix, parse_address
 from src.assets import store
 from src.assets.mac import device_mac, is_randomized
-from src.assets.models import Address, Asset
+from src.assets.models import APPROVED, LEARNING, Address, Asset
 from src.assets.networks import InterfaceNetworks, LocalNetworks, segment_name
 from src.assets.oui import OuiTable
 from src.config import AssetsConfig
@@ -280,6 +280,10 @@ class Inventory:
             segment.added.popleft()
         return self.device_count < self.settings.max_assets and len(segment.added) < flood.max_new_macs
 
+    def learning(self, segment: Segment, now: float) -> bool:
+        """Whether new devices on the segment are still approved as known."""
+        return now < segment.first_seen + self.settings.learning_hours * 3600
+
     def _refuse(self, segment: Segment, mac: str, now: float) -> None:
         """Counts a device there is no room for."""
         if mac in segment.refused:
@@ -307,6 +311,9 @@ class Inventory:
 
     def _add(self, segment: Segment, mac: str, now: float) -> Device:
         asset = Asset(segment.name, mac, now, now, randomized=is_randomized(mac), vendor=self._oui.lookup(mac))
+        if self.learning(segment, now):
+            # what is there when NetSentry arrives is the baseline, not news
+            asset.state, asset.approved_by = APPROVED, LEARNING
         device = segment.devices[mac] = Device(asset)
         segment.added.append(now)
         if mac in segment.refused:
