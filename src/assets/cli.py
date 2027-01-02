@@ -1,0 +1,126 @@
+"""The device commands of main.py (README.md 'Device Discovery'). None of
+them starts packet capture."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from typing import List
+
+from src.assets import store
+from src.assets.admin import target
+from src.assets.mac import normalize_mac
+from src.assets.models import STATES, Asset, iso
+from src.assets.store import AssetFilter
+from src.config import Config
+from src.database import Database
+from src.siem.sanitize import clean_text
+
+DEFAULT_LIMIT = 50
+
+
+def add_arguments(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group(
+        "devices",
+        "Look at and manage the device inventory and exit (see README.md 'Device Discovery'). Never starts packet "
+        "capture.",
+    )
+    commands = group.add_mutually_exclusive_group()
+    commands.add_argument("--list-devices", action="store_true", help="List devices, last seen first.")
+    commands.add_argument("--show-device", metavar="MAC", help="Show everything known about a device.")
+    group.add_argument("--state", choices=STATES, help="Only --list-devices in this state.")
+
+
+def wants_command(args: argparse.Namespace) -> bool:
+    return bool(args.list_devices or args.show_device or args.state)
+
+
+def _error(message: str) -> int:
+    print(f"Error: {message}", file=sys.stderr)
+    return 1
+
+
+def _time(seconds: float) -> str:
+    return iso(seconds)[:19].replace("T", " ") + " UTC"
+
+
+def _vendor(asset: Asset) -> str:
+    return "private address" if asset.randomized else clean_text(asset.vendor or "unknown vendor", 40)
+
+
+def _list(args: argparse.Namespace, config: Config, database: Database) -> int:
+    limit = args.limit if args.limit is not None else DEFAULT_LIMIT
+    if limit < 1:
+        return _error("--limit must be at least 1.")
+    online_since = time.time() - config.assets.online_threshold_minutes * 60
+    with database.transaction() as conn:
+        assets, total = store.list_assets(conn, AssetFilter(state=args.state), online_since, limit)
+    if not assets:
+        print("No devices.")
+    for asset in assets:
+        addresses = asset.recent_addresses()
+        print(
+            f"{asset.mac}  {asset.segment:<10} {asset.state:<8} "
+            f"{'online ' if asset.last_seen >= online_since else 'offline'} {_time(asset.last_seen)}  "
+            f"{addresses[0].ip if addresses else '-':<16} {_vendor(asset)}"
+            + (f"  {clean_text(asset.label, 100)}" if asset.label else "")
+        )
+    if total > len(assets):
+        print(f"{total - len(assets)} more; use --limit to see them.")
+    return 0
+
+
+def _find(mac_text: str, database: Database) -> List[Asset]:
+    """The device on every segment it was seen on, latest first."""
+    mac = normalize_mac(mac_text)
+    if mac is None:
+        raise ValueError("that is not a MAC address, such as 00:11:22:33:44:55.")
+    with database.transaction() as conn:
+        found = [asset for _, asset in reversed(store.find_devices(conn, "mac", [mac]))]
+        if not found:
+            raise ValueError(f"there is no device {mac} in the inventory.")
+        return store.fill_details(conn, found)
+
+
+def _show(asset: Asset, database: Database) -> None:
+    print(f"Device {asset.mac} on {asset.segment}")
+    print(f"  Vendor:    {_vendor(asset)}")
+    print(f"  State:     {asset.state}" + (f", by {clean_text(asset.approved_by, 64)}" if asset.approved_by else ""))
+    print(f"  Seen:      {_time(asset.first_seen)} to {_time(asset.last_seen)}" + (" (stale)" if asset.stale else ""))
+    for name, value in (
+        ("Label", clean_text(asset.label, 100)), ("Hostname", clean_text(asset.hostname or "", 64)),
+        ("DHCP class", clean_text(asset.vendor_class or "", 64)), ("Roles", ", ".join(asset.roles)),
+        ("OS hint", f"{asset.os_hint} ({asset.os_confidence} confidence, a guess)" if asset.os_hint else ""),
+        ("Signature", asset.os_signature or ""),
+    ):
+        if value:
+            print(f"  {name + ':':<10} {value}")
+    for address in asset.recent_addresses():
+        print(f"  Address:   {address.ip}, from {address.source}, last seen {_time(address.last_seen)}"
+              + (", also used by another device" if address.conflict else ""))
+    for (protocol, port), service in sorted(asset.services.items()):
+        print(f"  Service:   {protocol}/{port}, {service.count} connection(s), last {_time(service.last_seen)}")
+    for line in asset.note.splitlines():
+        print(f"  Note:      {clean_text(line, 1000)}")
+    with database.transaction() as conn:
+        for entry in store.audit_for(conn, target(asset)):
+            when = _time(entry.timestamp.timestamp())
+            print(f"  Audit:     {when}  {entry.actor}  {entry.action}  {clean_text(entry.details, 200)}")
+
+
+def run_command(args: argparse.Namespace, config: Config, database: Database) -> int:
+    """Runs the requested command, prints its result and returns the exit
+    code: 0 when it worked, 1 when it didn't."""
+    if args.state and not args.list_devices:
+        return _error("--state only applies to --list-devices.")
+    if args.limit is not None and not args.list_devices:
+        return _error("--limit doesn't apply to this command.")
+    try:
+        if args.show_device:
+            for asset in _find(args.show_device, database):
+                _show(asset, database)
+            return 0
+    except ValueError as exc:
+        return _error(str(exc))
+    return _list(args, config, database)
